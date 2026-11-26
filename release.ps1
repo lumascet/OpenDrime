@@ -1,6 +1,7 @@
-# Release OpenDrime: bump the version, build everything in release mode, build the installer
-# (OpenDrime-Setup-<version>.exe), commit, tag v<version>, push, and publish a GitHub release with
-# notes and the installer attached.
+# Release OpenDrime (normally run by GitHub Actions: .github/workflows/release.yml, started from the
+# Actions tab). Bumps the version, builds everything in release mode and the installer
+# (OpenDrime-Setup-<version>.exe), commits, tags v<version>, pushes, and publishes a GitHub release
+# with notes and the installer attached.
 #
 #   .\release.ps1                    next patch version (0.1.0 -> 0.1.1)
 #   .\release.ps1 -Bump minor        0.1.0 -> 0.2.0   (also: major)

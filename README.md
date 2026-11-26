@@ -109,6 +109,27 @@ cargo run -- selftest  # the Cloud Files layer against a temporary sync root
 The Explorer context-menu extension (`shellext`) is packaged as a sparse MSIX by
 `packaging\build-shellext.ps1`.
 
+## Releases
+
+Releases are made by GitHub Actions: **Actions > Release > Run workflow**, choose the version step
+(patch, minor, major) or an exact version. The workflow runs `release.ps1` on a Windows runner:
+
+1. It raises the version and runs the unit tests.
+2. It builds everything and `OpenDrime-Setup-<version>.exe`.
+3. It commits "Release vX.Y.Z", tags it and pushes.
+4. It publishes the GitHub release with the installer and notes listing the changes since the last
+   tag.
+
+*Dry run* only builds. The installer and notes are then attached to the workflow run.
+
+The installer unpacks the app and runs its own installation, per user and without admin rights.
+Installed copies find new releases through the update check in Settings > About.
+
+The context-menu extension is signed with the project's certificate. Add it as the repository
+secrets `OPENDRIME_SIGNING_PFX` (the base64 of the `.pfx`) and `OPENDRIME_SIGNING_PASSWORD`.
+Without them, releases are built without the extension. `.\release.ps1 [-DryRun]` does the same
+locally; it needs the GitHub CLI signed in to publish.
+
 The crypto tests use vectors generated with Drime's own code: the EME and filename code from the
 web bundle (`tools/eme_vectors.js`), and the `libsodium` shipped with the desktop app
 (`tools/sodium_vectors.py`).

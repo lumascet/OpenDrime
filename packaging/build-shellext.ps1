@@ -9,6 +9,13 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 $out = Join-Path $root "target\$Profile"
 $sdk = Join-Path $root "target\tools\sdkbt\bin\10.0.28000.0\x64"
+if (-not (Test-Path (Join-Path $sdk "makeappx.exe"))) {
+    # an installed Windows SDK (GitHub's Windows runners have one)
+    $kit = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1
+    if (-not $kit) { throw "Windows SDK tools (makeappx, signtool) not found" }
+    $sdk = $kit.DirectoryName
+}
 $version = ((Select-String -Path (Join-Path $root "app\Cargo.toml") -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value)
 $v4 = (($version -split '[.-]')[0..2] + '0') -join '.'
 
@@ -27,8 +34,17 @@ $msix = Join-Path $out "OpenDrime.ShellExt.msix"
 & "$sdk\makeappx.exe" pack /d $stage /p $msix /nv /o | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed" }
 
+# CI: the signing certificate comes from a secret (base64 PFX). Every release must be signed with the
+# same one, or users would have to trust a new certificate each time.
+if ($env:OPENDRIME_SIGNING_PFX) {
+    $pfx = Join-Path $env:TEMP "opendrime-signing.pfx"
+    [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:OPENDRIME_SIGNING_PFX))
+    $pw = if ($env:OPENDRIME_SIGNING_PASSWORD) { ConvertTo-SecureString $env:OPENDRIME_SIGNING_PASSWORD -AsPlainText -Force } else { New-Object Security.SecureString }
+    try { Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw | Out-Null } finally { Remove-Item $pfx -Force }
+}
 $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object Subject -eq "CN=OpenDrime" |
     Sort-Object NotAfter -Descending | Select-Object -First 1
+if (-not $cert -and $env:CI) { throw "no signing certificate: add the OPENDRIME_SIGNING_PFX secret (see README)" }
 if (-not $cert) {
     $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=OpenDrime" -CertStoreLocation Cert:\CurrentUser\My `
         -KeyUsage DigitalSignature -FriendlyName "OpenDrime package signing" -NotAfter (Get-Date).AddYears(10) `

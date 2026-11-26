@@ -1,0 +1,86 @@
+# Release OpenDrime from GitHub: Actions > Release > Run workflow.
+# Runs release.ps1 on a Windows runner: bumps the version, builds everything and the installer,
+# commits "Release vX.Y.Z", tags it, pushes and publishes the GitHub release with the installer.
+# "Dry run" only builds: the installer and the release notes are attached to the run as an artifact.
+#
+# The Windows 11 context-menu extension is signed with the project's certificate; add it as the
+# secrets OPENDRIME_SIGNING_PFX (base64 of the .pfx) and OPENDRIME_SIGNING_PASSWORD. Without them
+# the release goes without the context-menu extension (everything else works).
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version step
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: Exact version (x.y.z); overrides the step
+        type: string
+        default: ''
+      dry_run:
+        description: Dry run (build only, no tag or release)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: MinGW tools (dlltool, windres) for the GNU toolchain
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: Rust (stable, x86_64-pc-windows-gnu)
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+          Add-Content $env:GITHUB_PATH "${{ steps.msys2.outputs.msys2-location }}\mingw64\bin"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Release
+        # Windows PowerShell 5.1, which release.ps1 is tested with
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump }}
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          OPENDRIME_SIGNING_PFX: ${{ secrets.OPENDRIME_SIGNING_PFX }}
+          OPENDRIME_SIGNING_PASSWORD: ${{ secrets.OPENDRIME_SIGNING_PASSWORD }}
+        run: |
+          git config user.name lumascet
+          git config user.email 52469642+lumascet@users.noreply.github.com
+          $a = @{ Bump = $env:BUMP }
+          if ($env:VERSION) { $a.Version = $env:VERSION }
+          if ($env:DRY_RUN -eq 'true') { $a.DryRun = $true }
+          ./release.ps1 @a
+
+      - name: Keep the installer and notes with the run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opendrime-release
+          path: target/dist/
+          if-no-files-found: ignore
