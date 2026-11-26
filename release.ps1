@@ -18,15 +18,16 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:LOCALAPPDATA\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin;$env:PATH"
 function Step($t) { Write-Host "`n== $t" -ForegroundColor Cyan }
-function Git { & git @args; if ($LASTEXITCODE -ne 0) { throw "git $($args -join ' ') failed" } }
+function Invoke-Git { & git.exe @args; if ($LASTEXITCODE -ne 0) { throw "git $($args -join ' ') failed" } }
 
 # ---- preconditions
 Step 'checking the repository'
-if (git status --porcelain) { throw 'the working tree has uncommitted changes; commit or stash them first' }
+function Stop-Or-Warn($m) { if ($DryRun) { Write-Warning "$m (ignored for a dry run)" } else { throw $m } }
+if (git status --porcelain) { Stop-Or-Warn 'the working tree has uncommitted changes; commit or stash them first' }
 $branch = (git rev-parse --abbrev-ref HEAD).Trim()
-if ($branch -ne 'main') { throw "releases are made from main (this is $branch)" }
-Git fetch --quiet --tags origin
-if ((git rev-parse HEAD) -ne (git rev-parse origin/main)) { throw 'main is not the same as origin/main; pull or push first' }
+if ($branch -ne 'main') { Stop-Or-Warn "releases are made from main (this is $branch)" }
+Invoke-Git fetch --quiet --tags origin
+if ((git rev-parse HEAD) -ne (git rev-parse origin/main)) { Stop-Or-Warn 'main is not the same as origin/main; pull or push first' }
 $remote = (git remote get-url origin).Trim()
 if ($remote -notmatch 'github\.com[:/](?<repo>[^/]+/[^/.]+?)(\.git)?$') { throw "origin is not a GitHub repository: $remote" }
 $repo = $Matches.repo
@@ -41,20 +42,30 @@ if (-not $Version) {
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "version must look like 1.2.3 (got $Version)" }
 $tag = "v$Version"
 if (git tag --list $tag) { throw "$tag exists already" }
-$prev = (git describe --tags --abbrev=0 2>$null)
+# the newest version tag (git describe writes to stderr when there is none, which stops the script)
+$prev = git tag --list 'v*' --sort=-v:refname | Select-Object -First 1
 Write-Host "$current -> $Version ($tag), previous tag: $(if ($prev) { $prev } else { 'none' })"
 
 $versioned = @('Cargo.toml', 'app/Cargo.toml', 'shellext/Cargo.toml', 'setup/Cargo.toml', 'app/tauri.conf.json')
+# rewrite a text file, keeping whether it starts with a UTF-8 BOM
+function Write-Text($f, $text) {
+  $b = [IO.File]::ReadAllBytes("$PWD/$f")
+  $bom = $b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF
+  [IO.File]::WriteAllText("$PWD/$f", $text, (New-Object Text.UTF8Encoding($bom)))
+}
 function Set-Versions($v) {
   foreach ($f in $versioned[0..3]) {
-    $t = [IO.File]::ReadAllText("$PWD/$f")
-    $t = [regex]::Replace($t, '(?m)^(version\s*=\s*")[^"]+(")', "`${1}$v`${2}", 1)
-    [IO.File]::WriteAllText("$PWD/$f", $t)
+    # only the package's own version: the first one, in [package]
+    $t = ([regex]'(?m)^(version\s*=\s*")[^"]+(")').Replace([IO.File]::ReadAllText("$PWD/$f"), "`${1}$v`${2}", 1)
+    Write-Text $f $t
   }
-  $t = [IO.File]::ReadAllText("$PWD/app/tauri.conf.json")
-  $t = [regex]::Replace($t, '("version"\s*:\s*")[^"]+(")', "`${1}$v`${2}", 1)
-  [IO.File]::WriteAllText("$PWD/app/tauri.conf.json", $t)
+  $t = ([regex]'("version"\s*:\s*")[^"]+(")').Replace([IO.File]::ReadAllText("$PWD/app/tauri.conf.json"), "`${1}$v`${2}", 1)
+  Write-Text 'app/tauri.conf.json' $t
 }
+
+# what the version files hold now, to put back after a dry run or a failure
+$saved = @{}
+foreach ($f in $versioned + 'Cargo.lock') { $saved[$f] = [IO.File]::ReadAllBytes("$PWD/$f") }
 
 try {
   Set-Versions $Version
@@ -90,10 +101,14 @@ try {
   Write-Host "$setup ($mb MB)"
 
   # ---- release notes
-  $range = if ($prev) { "$prev..HEAD" } else { 'HEAD' }
-  $changes = git log $range --no-merges --format='- %s' | Where-Object { $_ -notmatch '^- Release v\d' }
-  if (-not $changes) { $changes = @('- Maintenance release') }
-  $intro = if ($prev) { "Changes since $prev`:" } else { 'First release.' }
+  if ($prev) {
+    $changes = git log "$prev..HEAD" --no-merges --format='- %s' | Where-Object { $_ -notmatch '^- Release v\d' }
+    if (-not $changes) { $changes = @('- Maintenance release') }
+    $intro = "Changes since $prev`:"
+  } else {
+    $changes = @("- On-demand sync of Drime's Drive and the encrypted Vault, folder backups, restore and a storage check. See the [README](https://github.com/$repo#readme) for everything it does.")
+    $intro = 'First release.'
+  }
   $notes = @"
 $intro
 
@@ -124,14 +139,14 @@ coding assistant). Use it at your own risk and keep other copies of data you can
 
   # ---- commit, tag, push
   Step "commit and tag $tag"
-  Git add -- $versioned Cargo.lock
+  Invoke-Git add -- $versioned Cargo.lock
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
   $env:GIT_COMMITTER_DATE = "@$now +0000"
-  Git commit --quiet --date "@$now +0000" -m "Release $tag"
-  Git tag -a $tag -m "OpenDrime $Version"
+  Invoke-Git commit --quiet --date "@$now +0000" -m "Release $tag"
+  Invoke-Git tag -a $tag -m "OpenDrime $Version"
   Remove-Item Env:\GIT_COMMITTER_DATE
-  Git push --quiet origin main
-  Git push --quiet origin $tag
+  Invoke-Git push --quiet origin main
+  Invoke-Git push --quiet origin $tag
 
   # ---- GitHub release
   Step 'GitHub release'
@@ -153,5 +168,5 @@ coding assistant). Use it at your own risk and keep other copies of data you can
   Step "released: $url"
 } finally {
   # a dry run or a failure before the commit leaves the version files as they were
-  if ($DryRun -or -not (git tag --list $tag)) { git checkout -- $versioned 2>$null; git checkout -- Cargo.lock 2>$null }
+  if ($DryRun -or -not (git tag --list $tag)) { foreach ($f in $saved.Keys) { [IO.File]::WriteAllBytes("$PWD/$f", $saved[$f]) } }
 }
