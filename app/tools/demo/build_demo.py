@@ -33,8 +33,8 @@ for page in sorted(out.glob("*.html")):
 # frame.html?src=popup.html&w=400&h=660 shows a page at an exact viewport size; headless browsers
 # have a minimum window width (~500 px), smaller windows like the popup need this
 (out / "frame.html").write_text(
-    """<!doctype html><meta charset="utf-8"><title>frame</title>
-<style>html,body{margin:0;background:transparent;overflow:hidden}iframe{border:0;display:block;background:transparent}</style>
+    """<!doctype html><meta charset="utf-8"><title>frame</title><meta name="color-scheme" content="light dark">
+<style>:root{color-scheme:light dark}html,body{margin:0;background:transparent;overflow:hidden}iframe{border:0;display:block;background:transparent}</style>
 <iframe id="f" allowtransparency="true"></iframe>
 <script>const q=new URLSearchParams(location.search),f=document.getElementById('f');
 f.style.width=(q.get('w')||400)+'px';f.style.height=(q.get('h')||660)+'px';f.src=q.get('src')||'popup.html';</script>

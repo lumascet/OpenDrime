@@ -87,8 +87,6 @@
       { path: 'Drive\\Videos\\Wedding 2024 - full edit.mov', bytes: 21.4 * GB },
       { path: 'Drive\\Videos\\Iceland 2023 - 8K master.mov', bytes: 11.2 * GB },
       { path: 'Drive\\Archive\\Laptop image 2023.7z', bytes: 7.6 * GB },
-      { path: 'Drive\\Videos\\Drone\\Coastline raw.mp4', bytes: 5.2 * GB },
-      { path: 'Drive\\Projects\\Website redesign\\Raw footage.zip', bytes: 3.9 * GB },
     ];
     return { types, folders, largest, synced_bytes: synced, account_used: stats.account_used, account_total: stats.account_total, not_synced_bytes: Math.max(0, stats.account_used - synced) };
   })();

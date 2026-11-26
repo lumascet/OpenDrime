@@ -12,9 +12,9 @@ $shots = @(
   @{ n = 'popup-syncing';     w = 400; h = 660; u = 'popup.html?scene=syncing&tab=transfers' },
   @{ n = 'popup-issues';      w = 400; h = 660; u = 'popup.html?tab=issues' },
   @{ n = 'settings-account';  w = 880; h = 620; u = 'settings.html?s=account' },
-  @{ n = 'settings-status';   w = 880; h = 620; u = 'settings.html?s=status' },
-  @{ n = 'settings-backups';  w = 880; h = 620; u = 'settings.html?s=backup' },
-  @{ n = 'settings-storage';  w = 880; h = 760; u = 'settings.html?s=sync&at=bd&off=46' },
+  @{ n = 'settings-status';   w = 880; h = 800; u = 'settings.html?s=status' },
+  @{ n = 'settings-backups';  w = 880; h = 770; u = 'settings.html?s=backup' },
+  @{ n = 'settings-storage';  w = 880; h = 910; u = 'settings.html?s=sync&at=bd&off=46' },
   @{ n = 'login';             w = 460; h = 620; u = 'login.html' }
 )
 foreach ($s in $shots) {

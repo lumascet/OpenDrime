@@ -629,7 +629,7 @@ async function loadBreakdown() {
   if (b.not_synced_bytes > 0) types.push({ name: 'Not synced (backups etc.)', bytes: b.not_synced_bytes, files: null });
   const head = plan ? `<div class="row" style="padding:14px 16px 6px"><b class="grow">${fmtBytes(used)} of ${fmtBytes(plan)} used</b><span class="small muted">${fmtBytes(plan - used)} free</span></div>
     <div style="margin:0 16px 10px;height:12px;border-radius:12px;background:var(--line);overflow:hidden;display:flex">${types.map((t) => `<i title="${esc(t.name)}" style="display:block;height:100%;width:${(t.bytes / plan) * 100}%;background:${TYPE_COLORS[t.name] || '#94a3b8'}"></i>`).join('')}</div>` : '';
-  const largest = b.largest.slice(0, 8).map((l) => ({ name: l.path, bytes: l.bytes, files: null }));
+  const largest = b.largest.slice(0, 8).map((l) => ({ name: l.path.replace(/\\/g, ' › '), bytes: l.bytes, files: null, raw: true }));
   $('#bd').innerHTML = head +
     `<div class="small muted" style="padding:10px 16px 2px;font-weight:650;text-transform:uppercase;letter-spacing:.05em">By type</div>` + bars(types, used, (r) => TYPE_COLORS[r.name] || '#94a3b8') +
     `<div class="small muted" style="padding:14px 16px 2px;font-weight:650;text-transform:uppercase;letter-spacing:.05em">By folder</div>` + bars(b.folders.slice(0, 10).map((f) => ({ ...f, raw: true })), b.synced_bytes, () => 'var(--accent)') +

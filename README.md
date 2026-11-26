@@ -9,6 +9,8 @@ they are opened, like OneDrive's "Files On-Demand". It is built on the Windows C
 > desktop app (OAuth with PKCE, no client secret). Use it at your own risk and keep other copies
 > of data you can't lose.
 
+> **Made with AI.** This app was created with Claude (Anthropic's AI coding assistant).
+
 It was written because the official desktop app couldn't sync large vaults: it requested the
 whole Vault listing at once, and that timed out on Drime's side. OpenDrime reads it page by page,
 the way the web app does. The protocol notes are in [PROTOCOL.md](PROTOCOL.md).

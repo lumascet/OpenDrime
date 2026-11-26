@@ -93,8 +93,12 @@
   .item .sub { font-size: 12px; color: var(--ink-2); display: flex; gap: 6px; align-items: center; }
   .item .sub .icon { width: 13px; height: 13px; }
   .item .err { color: var(--err); font-size: 12px; }
-  .item .act { opacity: 0; transition: opacity .12s; }
-  .item:hover .act { opacity: 1; }
+  /* hover actions lie over the row's right end, so names and paths use the full width */
+  .item { position: relative; }
+  .item .acts { position: absolute; top: 0; bottom: 0; right: 0; display: flex; align-items: center; gap: 2px;
+    padding: 0 6px 0 22px; border-radius: 0 10px 10px 0; opacity: 0; pointer-events: none; transition: opacity .12s;
+    background: linear-gradient(to right, transparent 22px, var(--hover) 22px), linear-gradient(to right, transparent, var(--bg) 22px); }
+  .item:hover .acts, .item:focus-within .acts { opacity: 1; pointer-events: auto; }
   .bar { height: 4px; border-radius: 4px; background: var(--line); margin-top: 6px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width .25s; }
   .bar.up i { background: var(--info); }
@@ -433,9 +437,11 @@ function actItem(a, showWhen = true) {
       ${sub}
       ${!a.done ? `<div class="bar ${a.total && !(a.kind === 'upload' && !a.bytes) ? '' : 'indet'} ${a.kind === 'upload' ? 'up' : ''}"><i style="width:${pct}%"></i></div>` : ''}
     </div>
+    <div class="acts">
     ${!a.vault && a.path.startsWith('Drive\\') && a.kind !== 'delete' && a.kind !== 'remote_delete' ? `<button class="iconbtn act lnk" title="Copy Drime link" aria-label="Copy Drime link">${icon('link', 'sm')}</button>` : ''}
     ${!a.vault && a.path.startsWith('Drive\\') && a.kind !== 'new_folder' && a.kind !== 'delete' && a.kind !== 'remote_delete' ? `<button class="iconbtn act hist" title="Version history" aria-label="Version history">${icon('sync', 'sm')}</button>` : ''}
     <button class="iconbtn act" title="Show in folder" aria-label="Show in folder">${icon('external', 'sm')}</button>
+    </div>
   </div>`;
 }
 
