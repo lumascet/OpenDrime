@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpenDrime</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  html, body { background: transparent; }
+  body { padding: 10px; }
+  .card {
+    height: calc(100vh - 20px); display: flex; flex-direction: column; background: var(--bg);
+    border-radius: 16px; box-shadow: var(--shadow); border: 1px solid var(--line); overflow: hidden;
+    animation: fadein .16s ease-out;
+  }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 10px 10px 16px; }
+  header .who { line-height: 1.25; }
+  header .who b { font: 700 15px var(--font-display); letter-spacing: -.01em; }
+
+  .status { margin: 0 12px; padding: 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 12px; }
+  .status .top { display: flex; gap: 12px; align-items: center; }
+  .sicon { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none; }
+  .sicon.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+  .sicon.info { background: color-mix(in srgb, var(--info) 15%, transparent); color: var(--info); }
+  .sicon.warn { background: color-mix(in srgb, var(--warn) 17%, transparent); color: var(--warn); }
+  .sicon.err { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); }
+  .sicon .icon { width: 22px; height: 22px; }
+  .sicon.spin .icon { animation: spin 1.6s linear infinite; }
+  .status h2 { margin: 0; font: 650 15px/1.3 var(--font-display); }
+  .status p { margin: 2px 0 0; }
+  .meter-l { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
+  .meter-l b { color: var(--ink); font-weight: 650; }
+  .meter { height: 8px; border-radius: 8px; background: var(--line); overflow: hidden; }
+  .meter i { display: block; height: 100%; background: var(--accent); border-radius: 8px; min-width: 3px; transition: width .4s; }
+
+  .tiles { margin: 10px 12px 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tile { display: flex; gap: 10px; align-items: center; padding: 11px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-2); cursor: pointer; text-align: left; }
+  .tile:hover { background: var(--surface-2); }
+  .tile .icon { color: var(--accent); }
+  .tile b { font-size: 13px; display: block; }
+  .tile span { font-size: 12px; color: var(--ink-2); }
+
+  .vault { margin: 10px 12px 0; padding: 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 13%, var(--surface)), var(--surface)); }
+  .vault .vicon { width: 34px; height: 34px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; }
+  .vault form { display: flex; gap: 8px; margin-top: 10px; }
+  .vault .input { height: 38px; flex: 1; }
+  .vault .btn { height: 38px; }
+
+  .tabs { display: flex; gap: 4px; padding: 10px 12px 4px; }
+  .tab { border: 0; background: transparent; height: 32px; padding: 0 13px; border-radius: 9px; cursor: pointer; font-weight: 600; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
+  .tab:hover { background: var(--hover); color: var(--ink); }
+  .tab.on { background: var(--surface-2); color: var(--ink); }
+  .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--err); color: #fff; font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; }
+  .badge.n { background: var(--line); color: var(--ink); }
+
+  .list { flex: 1; overflow-y: auto; padding: 2px 6px 6px; }
+  .item { display: flex; gap: 11px; align-items: center; padding: 8px; border-radius: 10px; }
+  #results .item { animation: fadein .18s ease-out; }
+  /* Transfers / Issues: give the list the room of the storage box and tiles */
+  #main.compact .quick, #main.compact .status .store { display: none; }
+  /* Drive, Vault and Backup: one row of three small tiles */
+  .quick { margin: 8px 12px 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .quick #vault, .quick #backup, .quick .tiles { display: contents; }
+  .quick .vault { grid-column: 1 / -1; margin: 0; }
+  /* icon beside the title, the second line uses the whole tile width (counts fit) */
+  .quick .tile { padding: 8px 10px; min-width: 0; border-radius: 10px; display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 6px; row-gap: 1px; align-items: center; }
+  .quick .tile .icon { width: 18px; height: 18px; }
+  .quick .tile > div { display: contents; }
+  .quick .tile span { grid-column: 1 / -1; }
+  .quick .tile b { font-size: 12.5px; }
+  .quick .tile span { font-size: 11px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* storage usage only when nothing is syncing; while syncing the card shows speed and progress */
+  .status.busy #st-store { display: none; }
+  #st-extra:empty, #st-store:empty { display: none; }
+  .status #st-extra { display: flex; flex-direction: column; gap: 12px; }
+  .more { padding: 10px 8px; font-size: 12px; color: var(--ink-2); text-align: center; }
+  .speedline { border: 0; background: transparent; color: inherit; font: inherit; padding: 2px 4px; margin: 0 -4px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+  .speedline:hover { background: var(--hover); color: var(--ink); }
+  .speedline .up { color: var(--info); } .speedline .down { color: var(--ok); }
+  .speedline .icon { width: 14px; height: 14px; }
+  .speeds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .scard { padding: 10px 12px; border-radius: 11px; background: var(--surface-2); display: flex; flex-direction: column; gap: 2px; }
+  .scard .lbl { font-size: 11.5px; color: var(--ink-2); }
+  .scard .num { font: 700 21px/1.2 var(--font-display); letter-spacing: -.01em; }
+  .scard .num span { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+  .scard .spark { width: 100%; height: 26px; fill: none; stroke-width: 2; }
+  .scard.up .spark { stroke: var(--info); } .scard.down .spark { stroke: var(--ok); }
+  .meter.up i { background: var(--info); }
+  .item:hover { background: var(--hover); }
+  .item .meta { min-width: 0; flex: 1; }
+  .item .name { font-weight: 600; display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+  .item .name .icon { color: var(--accent); }
+  .item .sub { font-size: 12px; color: var(--ink-2); display: flex; gap: 6px; align-items: center; }
+  .item .sub .icon { width: 13px; height: 13px; }
+  .item .err { color: var(--err); font-size: 12px; }
+  .item .act { opacity: 0; transition: opacity .12s; }
+  .item:hover .act { opacity: 1; }
+  .bar { height: 4px; border-radius: 4px; background: var(--line); margin-top: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width .25s; }
+  .bar.up i { background: var(--info); }
+  .bar.indet i { width: 35% !important; animation: indet 1.1s ease-in-out infinite; }
+  @keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+  .ftile { width: 36px; height: 36px; border-radius: 10px; flex: none; display: grid; place-items: center;
+    background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--c); font: 800 9.5px/1 var(--font); letter-spacing: .02em; }
+  .ftile.folder { --c: var(--accent); }
+  .group { font-size: 11.5px; font-weight: 650; color: var(--ink-3); padding: 10px 8px 4px; text-transform: uppercase; letter-spacing: .05em; }
+
+  .empty { height: 100%; display: grid; place-items: center; text-align: center; padding: 20px; }
+  .empty .art { width: 76px; height: 76px; margin: 0 auto 10px; border-radius: 24px; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--line-2); color: var(--ok); }
+  .empty .art .icon { width: 32px; height: 32px; stroke-width: 1.5; }
+  .empty h3 { margin: 0 0 4px; font: 650 14px var(--font-display); }
+
+  footer { display: flex; gap: 10px; padding: 12px; border-top: 1px solid var(--line-2); background: var(--surface); }
+  footer .btn { flex: 1; height: 40px; }
+
+  .menu { position: absolute; right: 18px; top: 52px; min-width: 210px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 5px; z-index: 20; display: none; animation: fadein .12s ease-out; }
+  .menu.open { display: block; }
+  .menu button { width: 100%; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; background: transparent; border-radius: 7px; cursor: pointer; text-align: left; }
+  .menu button:hover { background: var(--hover); }
+  .menu hr { border: 0; border-top: 1px solid var(--line-2); margin: 5px 4px; }
+  .search { display: flex; align-items: center; gap: 8px; margin: 2px 12px 4px; padding: 0 10px; height: 36px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line-2); }
+  .search:focus-within { border-color: var(--accent); }
+  .search .icon { color: var(--ink-3); width: 16px; height: 16px; flex: none; }
+  .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; }
+  .iconbtn.sm { width: 24px; height: 24px; }
+  #results { flex: 1; min-height: 0; }
+</style>
+</head>
+<body>
+<div class="card">
+  <header>
+    <div class="mark" id="mark"></div>
+    <div class="who grow"><b>OpenDrime</b><div class="small muted ellipsis" id="email">—</div></div>
+    <button class="iconbtn" id="b-web" title="Open Drime in the browser" aria-label="Open Drime in the browser"></button>
+    <button class="iconbtn" id="b-more" title="More" aria-label="More"></button>
+  </header>
+  <div class="menu" id="menu">
+    <button data-m="pause"></button>
+    <button data-m="refresh"></button>
+    <button data-m="free"></button>
+    <hr>
+    <button data-m="settings"></button>
+    <button data-m="quit"></button>
+  </div>
+
+  <div class="search"><span id="s-ic"></span><input id="q" placeholder="Search Drime" aria-label="Search Drime" autocomplete="off" spellcheck="false"><button class="iconbtn sm" id="q-x" hidden aria-label="Clear search"></button></div>
+  <div class="list" id="results" hidden></div>
+  <div id="main" style="display:flex;flex-direction:column;flex:1;min-height:0">
+    <div class="status" id="status"></div>
+    <div class="quick"><div id="vault"></div><div id="backup"></div></div>
+    <div class="tabs">
+      <button class="tab on" data-tab="recent">Recent</button>
+      <button class="tab" data-tab="transfers">Transfers <span class="badge n" id="tcount" hidden>0</span></button>
+      <button class="tab" data-tab="issues">Issues <span class="badge" id="icount" hidden>0</span></button>
+    </div>
+    <div class="list" id="list"></div>
+  </div>
+  <footer>
+    <button class="btn" id="b-pause"></button>
+    <button class="btn primary" id="b-open"></button>
+  </footer>
+</div>
+
+<script type="module">
+import { invoke, listen, icon, markSvg, esc, nm, fmtBytes, fmtAgo, fmtNum, plural, fmtRate, fileTile, toast, STATUS, KIND } from './app.js';
+
+const $ = (s) => document.querySelector(s);
+let state = null, tab = 'recent';
+const acts = new Map();
+const rate = new Map(); // id -> { bytes, t, bps }
+
+$('#mark').innerHTML = markSvg;
+$('#b-web').innerHTML = icon('globe');
+$('#b-more').innerHTML = icon('more');
+$('#b-open').innerHTML = icon('folder', 'sm') + 'Open folder';
+
+const active = () => [...acts.values()].filter((a) => !a.done);
+const isXfer = (a) => a.kind === 'download' || a.kind === 'upload' || a.kind === 'pin';
+// backlog from the app (every 2 s): local changes not uploaded yet, incl. the ones in flight
+let queue = { pending: 0, up_bps: 0, down_bps: 0, t: 0 };
+
+/** Set innerHTML only when it changed: no flicker, keeps focus, hover and typed text. */
+function setHTML(el, html) {
+  if (el._html === html) return false;
+  el._html = html;
+  el.innerHTML = html;
+  return true;
+}
+
+/** Items syncing: what is in flight, or the upload backlog when that is bigger. */
+function syncingCount() {
+  const act = active();
+  const downs = act.filter((a) => a.kind !== 'upload').length;
+  return Math.max(act.length, (queue.pending || 0) + downs);
+}
+
+// last minute of measured speeds (one sample per app report, every 2 s) for the graphs
+const hist = [];
+// overall progress: uploads finished since the queue was last empty for a while
+let batchDone = 0, emptyReports = 0;
+let speedOpen = false;
+// remembered per user; key v2: an earlier test build left v1 switched on
+try { speedOpen = localStorage.getItem('od.speedOpen2') === '1'; } catch {}
+
+// background traffic (status checks) is not a transfer: below 20 kbit/s the line shows 0
+const lineRate = (bps) => (bps * 8 < 20000 ? '0 Mbit/s' : fmtRate(bps));
+
+// finished uploads per second over the last ~20 s (from the 2-second app reports)
+const doneHist = [];
+function filesPerSec() {
+  if (doneHist.length < 2) return 0;
+  const a = doneHist[0], b = doneHist[doneHist.length - 1];
+  return b.t > a.t ? Math.max(0, (b.n - a.n) / ((b.t - a.t) / 1000)) : 0;
+}
+
+function sparkline(key) {
+  const xs = hist.map((h) => h[key]);
+  if (xs.length < 2) return '';
+  const max = Math.max(125000, ...xs); // scale: at least 1 Mbit/s
+  const pts = xs.map((v, i) => `${((i / (xs.length - 1)) * 160).toFixed(1)},${(24 - (v / max) * 21).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 160 26" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg>`;
+}
+
+function speedCard(label, key, bps) {
+  const [num, unit] = lineRate(bps).split(' ');
+  return `<div class="scard ${key}"><div class="lbl">${key === 'up' ? '↑' : '↓'} ${label}</div>
+    <div class="num">${num} <span>${unit}</span></div>${sparkline(key)}</div>`;
+}
+
+// the line shows the average of the last ~10 s: single big files make 2-second values jump
+function smoothed() {
+  const last = hist.slice(-5);
+  if (!last.length || performance.now() - queue.t > 5000) return speeds();
+  return { up: last.reduce((a, h) => a + h.up, 0) / last.length, down: last.reduce((a, h) => a + h.down, 0) / last.length };
+}
+
+function speeds() {
+  // the app's measured totals are exact; per-file rates are the fallback before the first report
+  if (performance.now() - queue.t < 5000) return { down: queue.down_bps, up: queue.up_bps };
+  let down = 0, up = 0;
+  for (const a of active()) {
+    const r = rate.get(a.id);
+    if (!r) continue;
+    if (a.kind === 'upload') up += r.bps; else down += r.bps;
+  }
+  return { down, up };
+}
+
+function statusView() {
+  const st = state.status?.state || 'starting';
+  const s = STATUS[st] || STATUS.starting;
+  const stats = state.stats || {};
+  const n = syncingCount();
+  let title = s.title, sub;
+  let speedBox = '', overall = '';
+  if (st === 'syncing' || n) {
+    title = n ? `Syncing ${plural(n, 'item')}` : 'Syncing…';
+    const { down, up } = smoothed();
+    const moving = down > 1000 || up > 1000 || hist.some((h) => h.up > 1000 || h.down > 1000);
+    if (moving) {
+      // one line by default; a click opens the two speed cards with the last minute as a graph
+      // many small files move few bytes: files per second says more about progress then
+      const fps = filesPerSec();
+      sub = `<button class="speedline" aria-expanded="${speedOpen}" title="${speedOpen ? 'Hide speed details' : 'Show speed details'}">
+        <span class="up">↑ ${lineRate(up)}</span> · <span class="down">↓ ${lineRate(down)}</span>${fps >= 0.5 ? ` · <span>${fmtNum(Math.round(fps))} files/s</span>` : ''}${icon(speedOpen ? 'chevronUp' : 'chevronDown', 'sm')}</button>`;
+      if (speedOpen) speedBox = `<div class="speeds">${speedCard('Upload', 'up', up)}${speedCard('Download', 'down', down)}</div>`;
+    } else sub = 'Checking Drime for changes';
+    // whole backlog: files done of the most seen since the queue was last empty
+    // finished uploads of this batch against finished + still waiting: only ever moves forward
+    const left = queue.pending || 0, all = batchDone + left;
+    if (all > 1 && left > 0) {
+      const p = Math.min(100, (batchDone / all) * 100);
+      overall = `<div class="overall"><div class="meter-l"><span>${fmtNum(batchDone)} of ${fmtNum(all)} files uploaded</span><span>${Math.floor(p)}%</span></div>
+        <div class="meter up"><i style="width:${p}%"></i></div></div>`;
+    }
+  } else if (st === 'offline' || st === 'error') sub = esc((state.status.detail || '').slice(0, 110));
+  else sub = stats.last_sync ? `Checked ${fmtAgo(stats.last_sync)} · ${plural(stats.files, 'file')}` : plural(stats.files, 'file');
+  const spin = s.spin || n;
+  const cls = n && st !== 'paused' ? 'info' : s.cls;
+  const total = stats.total_bytes || 0, local = stats.local_bytes || 0;
+  const used = stats.account_used || 0, plan = stats.account_total || 0;
+  const pct = plan ? Math.min(100, (used / plan) * 100) : 0;
+  const box = $('#status');
+  box.classList.toggle('busy', !!overall || !!n);
+  // fixed parts, each updated on its own: the spinning icon is never re-created, so it turns smoothly
+  if (!box.querySelector('#st-icon')) {
+    box._html = null;
+    box.innerHTML = '<div class="top"><div id="st-icon"></div><div class="grow" style="min-width:0" id="st-text"></div></div><div id="st-extra"></div><div id="st-store"></div>';
+  }
+  setHTML($('#st-icon'), `<div class="sicon ${cls} ${spin ? 'spin' : ''}">${icon(n && st !== 'paused' ? 'sync' : s.icon)}</div>`);
+  setHTML($('#st-text'), `<h2>${title}</h2><p class="small muted ellipsis">${sub}</p>`);
+  setHTML($('#st-extra'), speedBox + overall);
+  setHTML($('#st-store'), plan ? `<div class="store"><div class="meter-l"><span>Drime storage <b>${fmtBytes(used)}</b> of ${fmtBytes(plan)}</span><span>${Math.round(pct)}%</span></div>
+      <div class="meter"><i style="width:${pct}%"></i></div>
+      <div class="tiny muted here" style="margin-top:6px">Synced here ${fmtBytes(total)} · on this PC <b style="color:var(--ink)">${fmtBytes(local)}</b>, the rest is online-only</div></div>` : '');
+  const paused = st === 'paused';
+  setHTML($('#b-pause'), icon(paused ? 'play' : 'pause', 'sm') + (paused ? 'Resume syncing' : 'Pause syncing'));
+  const m = (k, i, t) => setHTML(document.querySelector(`[data-m=${k}]`), icon(i, 'sm') + t);
+  m('pause', paused ? 'play' : 'pause', paused ? 'Resume syncing' : 'Pause syncing');
+  m('refresh', 'sync', 'Check for changes now');
+  m('free', 'feather', 'Free up space');
+  m('settings', 'settings', 'Settings');
+  m('quit', 'x', 'Quit OpenDrime');
+}
+
+function vaultView() {
+  const v = state.vault || {};
+  const s = state.stats || {};
+  if (v.exists && !v.unlocked) {
+    if (!setHTML($('#vault'), `<div class="vault">
+      <div class="row"><div class="vicon">${icon('lock', 'sm')}</div>
+        <div class="grow"><b>Your Vault is locked</b><div class="small muted">Enter your Vault Pass to open it on this PC.</div></div></div>
+      <form id="vform"><label for="vpass" class="small" style="position:absolute;left:-9999px">Vault Pass</label>
+        <input class="input" id="vpass" type="password" placeholder="Vault Pass" autocomplete="off">
+        <button class="btn primary" id="vbtn">Unlock</button></form>
+      <div class="small" id="verr" style="color:var(--err);margin-top:6px" hidden></div></div>`)) return;
+    $('#vform').onsubmit = async (e) => {
+      e.preventDefault();
+      const pw = $('#vpass').value;
+      if (!pw) return;
+      $('#vbtn').innerHTML = '<span class="spinner sm"></span>';
+      $('#vbtn').disabled = true;
+      try { await invoke('unlock_vault', { password: pw }); toast('Vault unlocked'); }
+      catch (err) {
+        $('#verr').textContent = String(err); $('#verr').hidden = false;
+        $('#vpass').classList.add('err'); $('#vbtn').textContent = 'Unlock'; $('#vbtn').disabled = false;
+      }
+    };
+    return;
+  }
+  const driveFiles = Math.max(0, (s.files || 0) - (s.vault_files || 0));
+  const loaded = !!s.last_sync; // before the first check the counts are not known yet
+  const changed = setHTML($('#vault'), `<div class="tiles">
+    <button class="tile" id="t-drive">${icon('folder')}<div><b>Drive</b><span>${loaded ? plural(driveFiles, 'file') : '…'}</span></div></button>
+    <button class="tile" id="t-vault" ${v.exists ? '' : 'disabled'}>${icon(v.unlocked ? 'unlock' : 'lock')}<div><b>Vault</b><span>${v.exists ? (v.unlocked ? (loaded ? plural(s.vault_files, 'file') : '…') : 'locked') : 'not set up'}</span></div></button></div>`);
+  if (changed) {
+    $('#t-drive').onclick = () => invoke('open_folder', { sub: 'Drive' });
+    if (v.exists) $('#t-vault').onclick = () => invoke('open_folder', { sub: 'Vault' });
+  }
+  if (!document.getElementById('t-backup')) backupTile();
+}
+
+// the backup tile lives in its own container, so re-rendering the tiles above never removes it
+async function backupTile() {
+  let r;
+  try { r = await invoke('backup_status'); } catch { return; }
+  if (!state?.signed_in) return;
+  const jobs = r.jobs || [];
+  let el = document.getElementById('t-backup');
+  if (!el) {
+    el = document.createElement('button');
+    el.className = 'tile'; el.id = 't-backup';
+    el.onclick = () => invoke('open_settings', { section: 'backup' });
+    $('#backup').appendChild(el);
+  }
+  let sub;
+  if (!jobs.length) sub = 'Set up';
+  else {
+    const run = jobs.find((j) => j.state === 'uploading' && j.todo_files > 0);
+    const bad = jobs.filter((j) => j.state === 'error').length;
+    const last = Math.max(0, ...jobs.map((j) => j.last_run || 0));
+    // short: the tile is a third of the popup wide (details are in Settings › Backup)
+    sub = run ? `${fmtNum(run.done_files)} / ${fmtNum(run.todo_files)}`
+      : bad ? 'Needs attention'
+      : last ? fmtAgo(last) : 'starting soon';
+  }
+  setHTML(el, `${icon('backup')}<div style="min-width:0"><b>Backup</b><span class="ellipsis" style="display:block">${esc(sub)}</span></div>`);
+}
+setInterval(() => { if (document.visibilityState === 'visible' && document.getElementById('t-backup')) backupTile(); }, 3000);
+
+const dirOf = (p) => { const x = p.split('\\'); x.pop(); return x.join(' › '); };
+
+// ---- search
+$('#s-ic').innerHTML = '<svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>';
+$('#q-x').innerHTML = icon('x', 'sm');
+let qTimer = null, qSeq = 0;
+function showResults(on) { $('#results').hidden = !on; $('#main').style.display = on ? 'none' : 'flex'; $('#q-x').hidden = !on; }
+async function runSearch() {
+  const q = $('#q').value.trim();
+  if (q.length < 2) { showResults(false); return; }
+  showResults(true);
+  const seq = ++qSeq;
+  $('#results').innerHTML = '<div class="item"><span class="spinner sm"></span><span class="muted small">Searching…</span></div>';
+  let r;
+  try { r = await invoke('search_drime', { query: q }); } catch (e) { if (seq === qSeq) $('#results').innerHTML = `<div class="item small" style="color:var(--err)">${esc(String(e))}</div>`; return; }
+  if (seq !== qSeq) return;
+  if (!r.length) { $('#results').innerHTML = `<div class="empty small muted" style="padding:24px;text-align:center">Nothing on Drime matches “${esc(q)}”.</div>`; return; }
+  $('#results').innerHTML = r.map((x, i) => `<div class="item" data-i="${i}" style="cursor:pointer">
+      ${fileTile(x.name, x.folder)}
+      <div class="grow" style="min-width:0"><div class="ellipsis" style="font-weight:550">${nm(x.name)}</div>
+        <div class="small muted ellipsis">${x.rel ? esc(dirOf(x.rel)) : (x.vault ? 'Vault' : 'On Drime, not synced here')}${x.folder ? '' : ' · ' + fmtBytes(x.size || 0)}</div></div>
+      ${x.rel && !x.vault ? `<button class="iconbtn sm" data-a="link" title="Copy Drime link" aria-label="Copy Drime link">${icon('link', 'sm')}</button>` : ''}
+      ${x.rel ? `<button class="iconbtn sm" data-a="reveal" title="Show in folder" aria-label="Show in folder">${icon('folder', 'sm')}</button>` : ''}
+    </div>`).join('');
+  $('#results').querySelectorAll('.item[data-i]').forEach((el) => {
+    const x = r[+el.dataset.i];
+    el.onclick = async (e) => {
+      try {
+        if (e.target.closest('[data-a=link]')) { await invoke('copy_link', { rel: x.rel }); toast('Link copied'); return; }
+        if (e.target.closest('[data-a=reveal]')) await invoke('reveal', { rel: x.rel });
+        else if (x.rel) await invoke('open_item', { rel: x.rel });
+        else await invoke('open_on_web', { id: x.id });
+        invoke('hide_popup');
+      } catch (err) { toast(String(err)); }
+    };
+  });
+}
+$('#q').oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(runSearch, 300); };
+$('#q').onkeydown = (e) => { if (e.key === 'Escape' && $('#q').value) { e.stopPropagation(); $('#q').value = ''; showResults(false); } if (e.key === 'Enter') { clearTimeout(qTimer); runSearch(); } };
+$('#q-x').onclick = () => { $('#q').value = ''; showResults(false); $('#q').focus(); };
+
+function actItem(a, showWhen = true) {
+  const [ic, doneTxt, busyTxt] = KIND[a.kind] || ['file', a.kind, a.kind];
+  const name = a.path.split('\\').pop();
+  const pct = a.total ? Math.min(100, (a.bytes / a.total) * 100) : 0;
+  const r = rate.get(a.id);
+  let sub;
+  if (a.error) sub = `<div class="err ellipsis" title="${esc(a.error)}">${esc(a.error)}</div>`;
+  else if (!a.done && a.kind === 'upload' && !a.bytes) {
+    // small uploads go in one piece: no partial progress to show, just that it is under way
+    sub = `<div class="sub ellipsis">${icon(ic)}<span class="ellipsis">${busyTxt} · ${fmtBytes(a.total)}</span></div>`;
+  } else if (!a.done && isXfer(a)) {
+    const eta = r && r.bps > 0 && a.total ? Math.max(1, Math.round((a.total - a.bytes) / r.bps)) : null;
+    sub = `<div class="sub ellipsis">${icon(ic)}<span class="ellipsis">${busyTxt} · ${fmtBytes(a.bytes)} of ${fmtBytes(a.total)}${r && r.bps ? ` · ${fmtRate(r.bps)}` : ''}${eta ? ` · ${eta} s left` : ''}</span></div>`;
+  } else {
+    const size = a.total && isXfer(a) ? ` · ${fmtBytes(a.total)}` : '';
+    sub = `<div class="sub ellipsis">${icon(ic)}<span class="ellipsis">${a.done ? doneTxt : busyTxt}${size} · ${esc(dirOf(a.path) || 'Drime')}</span></div>`;
+  }
+  return `<div class="item" data-path="${esc(a.path)}">
+    ${fileTile(name, a.kind === 'new_folder')}
+    <div class="meta">
+      <div class="name"><span class="ellipsis">${nm(name)}</span><span class="row" style="gap:6px">${a.vault ? icon('lock', 'sm') : ''}${showWhen && a.done ? `<span class="tiny faint">${fmtAgo(a.ts)}</span>` : (!a.done && a.total && !(a.kind === 'upload' && !a.bytes) ? `<span class="tiny muted">${Math.round(pct)}%</span>` : '')}</span></div>
+      ${sub}
+      ${!a.done ? `<div class="bar ${a.total && !(a.kind === 'upload' && !a.bytes) ? '' : 'indet'} ${a.kind === 'upload' ? 'up' : ''}"><i style="width:${pct}%"></i></div>` : ''}
+    </div>
+    ${!a.vault && a.path.startsWith('Drive\\') && a.kind !== 'delete' && a.kind !== 'remote_delete' ? `<button class="iconbtn act lnk" title="Copy Drime link" aria-label="Copy Drime link">${icon('link', 'sm')}</button>` : ''}
+    ${!a.vault && a.path.startsWith('Drive\\') && a.kind !== 'new_folder' && a.kind !== 'delete' && a.kind !== 'remote_delete' ? `<button class="iconbtn act hist" title="Version history" aria-label="Version history">${icon('sync', 'sm')}</button>` : ''}
+    <button class="iconbtn act" title="Show in folder" aria-label="Show in folder">${icon('external', 'sm')}</button>
+  </div>`;
+}
+
+const empty = (ic, h, p) => `<div class="empty"><div><div class="art">${icon(ic)}</div><h3>${h}</h3><p class="small muted">${p}</p></div></div>`;
+
+let confirmLoss = null; // the message whose "really gone" was clicked once
+function listView() {
+  const issues = state.issues || [];
+  const act = active();
+  $('#icount').hidden = !issues.length; $('#icount').textContent = issues.length;
+  const total = syncingCount();
+  $('#tcount').hidden = !total; $('#tcount').textContent = fmtNum(total);
+  $('#main').classList.toggle('compact', tab !== 'recent');
+  if (!state.signed_in) {
+    $('#list')._html = null;
+    $('#list').innerHTML = `<div class="empty"><div><div class="art" style="color:var(--accent)">${icon('user')}</div>
+      <h3>Sign in to start syncing</h3><p class="small muted">Your files appear in Explorer and download only when you open them.</p>
+      <button class="btn primary" id="signin" style="margin-top:12px">Sign in with Drime</button></div></div>`;
+    $('#signin').onclick = () => invoke('show_login_cmd');
+    return;
+  }
+  let html;
+  if (tab === 'issues') {
+    html = issues.length
+      ? `<div class="row" style="padding:4px 8px"><span class="small muted grow">${plural(issues.length, 'issue')}</span><button class="btn ghost small" id="clr">Clear</button></div>` +
+        issues.map((i) => `<div class="item"><div class="ftile" style="--c:var(--err)">${icon('alert', 'sm')}</div>
+          <div class="meta"><div class="name ellipsis">${nm(i.path.split('\\').pop() || i.path)}</div>
+          <div class="err" style="white-space:normal">${esc(i.message)}</div><div class="tiny faint">${fmtAgo(i.ts)}</div>${i.message.startsWith('Delete held:') ? `<button class="btn small allow" data-p="${esc(i.path)}" style="margin-top:6px">Allow for 10 minutes</button>${/already moved/.test(i.message) ? ` <button class="btn small undo" data-p="${esc(i.path)}" style="margin-top:6px">Undo</button>` : ''}` : ''}${!i.path && / suddenly disappeared from Drime's list/.test(i.message) ? `<button class="btn small gone" data-m="${esc(i.message)}" style="margin-top:6px">${confirmLoss === i.message ? 'Really remove them from this PC?' : 'They are really gone'}</button>` : ''}</div></div>`).join('')
+      : empty('checkCircle', 'No issues', 'Problems with individual files show up here.');
+  } else if (tab === 'transfers') {
+    const xs = act.filter(isXfer).sort((a, b) => b.ts - a.ts);
+    const ups = xs.filter((a) => a.kind === 'upload').length;
+    const waiting = Math.max(0, (queue.pending || 0) - ups);
+    html = xs.length || waiting
+      ? (waiting ? `<div class="group">In progress · ${fmtNum(xs.length)}</div>` : '') + xs.slice(0, 40).map((a) => actItem(a, false)).join('') +
+        (xs.length > 40 ? `<div class="more" style="text-align:left">${fmtNum(xs.length - 40)} more in progress</div>` : '') +
+        (waiting ? `<div class="group">Waiting · ${fmtNum(waiting)}</div><div class="more" style="text-align:left">${fmtNum(waiting)} more waiting to upload</div>` : '')
+      : empty('down', 'Nothing transferring', 'Downloads start when you open an online-only file; uploads when you save one.');
+  } else {
+    const list = [...acts.values()].filter((a) => a.done).sort((a, b) => b.ts - a.ts).slice(0, 100);
+    html = list.length ? list.map((a) => actItem(a)).join('') : syncingCount() ? empty('sync', 'Uploads are starting', 'Finished files show up here.') : empty('checkCircle', 'All quiet', 'Files you open, add or change in your OpenDrime folder show up here.');
+  }
+  if (!setHTML($('#list'), html)) return;
+  $('#list').querySelectorAll('.allow').forEach((b) => (b.onclick = async () => {
+    try { await invoke('allow_delete', { path: b.dataset.p }); state.issues = state.issues.filter((i) => i.path !== b.dataset.p); toast('Allowed. Delete it again now.'); render(); } catch (e) { toast(String(e)); }
+  }));
+  $('#list').querySelectorAll('.undo').forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { const n = await invoke('undo_delete', { path: b.dataset.p }); state.issues = state.issues.filter((i) => i.path !== b.dataset.p); toast(`${plural(n, 'item')} restored`); render(); } catch (e) { toast(String(e)); b.disabled = false; }
+  }));
+  $('#list').querySelectorAll('.gone').forEach((b) => (b.onclick = async () => {
+    const m = b.dataset.m;
+    if (confirmLoss !== m) { confirmLoss = m; render(); return; }
+    confirmLoss = null; b.disabled = true;
+    try { await invoke('accept_missing', { message: m }); state.issues = state.issues.filter((i) => i.path || i.message !== m); toast('Confirmed. It is applied in a few minutes.'); } catch (e) { toast(String(e)); }
+    render();
+  }));
+  const c = $('#clr');
+  if (c) c.onclick = async () => { await invoke('clear_issues'); state.issues = []; render(); };
+  $('#list').querySelectorAll('.item .act').forEach((b) => (b.onclick = async () => {
+    const rel = b.closest('.item').dataset.path;
+    if (b.classList.contains('lnk')) {
+      try { await invoke('copy_link', { rel }); toast('Link copied'); } catch (e) { toast(String(e)); }
+    } else if (b.classList.contains('hist')) invoke('open_versions', { rel });
+    else invoke('reveal', { rel });
+  }));
+}
+
+function render() {
+  if (!state) return;
+  $('#email').textContent = state.signed_in ? state.account?.email || '' : 'Not signed in';
+  statusView();
+  if (state.signed_in) vaultView(); else { setHTML($('#vault'), ''); $('#backup').innerHTML = ''; }
+  listView();
+  $('#b-pause').disabled = !state.signed_in;
+}
+
+async function load() {
+  state = await invoke('get_state');
+  queue.pending = state.pending || 0;
+  acts.clear();
+  (state.recent || []).forEach((a) => acts.set(a.id, a));
+  render();
+}
+
+document.querySelectorAll('.tab').forEach((t) => (t.onclick = () => {
+  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('on', x === t));
+  tab = t.dataset.tab;
+  listView();
+}));
+$('#b-open').onclick = () => invoke('open_folder', { sub: null });
+$('#b-web').onclick = () => invoke('open_web');
+$('#b-pause').onclick = () => invoke('set_paused', { paused: state.status?.state !== 'paused' });
+$('#b-more').onclick = (e) => { e.stopPropagation(); $('#menu').classList.toggle('open'); };
+document.addEventListener('click', () => $('#menu').classList.remove('open'));
+document.querySelectorAll('[data-m]').forEach((b) => (b.onclick = async () => {
+  $('#menu').classList.remove('open');
+  const k = b.dataset.m;
+  if (k === 'pause') invoke('set_paused', { paused: state.status?.state !== 'paused' });
+  if (k === 'refresh') { invoke('refresh_now'); toast('Checking Drime for changes…'); }
+  if (k === 'free') { const r = await invoke('free_up', { rel: null }); toast(r.files ? `Freed ${fmtBytes(r.bytes)} (${plural(r.files, 'file')})` : 'Nothing to free up'); }
+  if (k === 'settings') invoke('open_settings', { section: null });
+  if (k === 'quit') invoke('quit');
+}));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') invoke('hide_popup'); });
+
+// progress events arrive many times a second during uploads: redraw at most ~4 times a second
+let pending = false, lastDraw = 0;
+const schedule = () => {
+  if (pending) return;
+  pending = true;
+  setTimeout(() => requestAnimationFrame(() => { pending = false; lastDraw = performance.now(); render(); }), Math.max(0, 250 - (performance.now() - lastDraw)));
+};
+listen('queue', (q) => {
+  queue = { ...q, t: performance.now() };
+  hist.push({ up: q.up_bps || 0, down: q.down_bps || 0 });
+  if (hist.length > 30) hist.shift();
+  doneHist.push({ t: performance.now(), n: batchDone });
+  if (doneHist.length > 10) doneHist.shift();
+  // a batch ends only after the queue stayed empty for ~10 s (it is briefly empty between rounds)
+  emptyReports = q.pending > 0 ? 0 : emptyReports + 1;
+  if (emptyReports >= 5) batchDone = 0;
+  if (state) schedule();
+});
+$('#status').addEventListener('click', (e) => {
+  if (!e.target.closest('.speedline')) return;
+  speedOpen = !speedOpen;
+  try { localStorage.setItem('od.speedOpen2', speedOpen ? '1' : '0'); } catch {}
+  statusView();
+});
+listen('engine', (ev) => {
+  if (!state) return;
+  if (ev.type === 'activity') {
+    const a = ev.activity, now = performance.now(), r = rate.get(a.id);
+    if (r) { const dt = (now - r.t) / 1000; if (dt > 0.2) { const inst = (a.bytes - r.bytes) / dt; rate.set(a.id, { bytes: a.bytes, t: now, bps: r.bps ? r.bps * 0.6 + inst * 0.4 : inst }); } }
+    else rate.set(a.id, { bytes: a.bytes, t: now, bps: 0 });
+    if (a.done) {
+      rate.delete(a.id);
+      const prev = acts.get(a.id);
+      if (a.kind === 'upload' && !a.error && !(prev && prev.done)) batchDone++;
+    }
+    acts.set(a.id, a);
+    if (acts.size > 400) {
+      for (const [k, v] of acts) {
+        if (acts.size <= 300) break;
+        if (v.done) acts.delete(k);
+      }
+    }
+  }
+  if (ev.type === 'status') state.status = ev.status;
+  if (ev.type === 'issue') state.issues = [ev.issue, ...(state.issues || [])];
+  if (ev.type === 'issue_gone') state.issues = (state.issues || []).filter((i) => i.path || i.message !== ev.message);
+  if (ev.type === 'stats') state.stats = ev;
+  schedule();
+});
+listen('state-changed', load);
+setInterval(() => state && statusView(), 15000);
+load();
+listen('language-changed', () => location.reload());
+</script>
+</body>
+</html>

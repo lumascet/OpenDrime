@@ -1,0 +1,40 @@
+# Package and sign the Windows 11 context-menu extension (sparse MSIX + OpenDrimeShell.dll).
+#   .\packaging\build-shellext.ps1 [-Profile fast|release]
+# Output in target\<profile>\: OpenDrimeShell.dll, OpenDrime.ShellExt.msix, OpenDrime-signing.cer
+# Signing uses a self-signed code-signing certificate "CN=OpenDrime" in CurrentUser\My (created on
+# first run, no password, private key never leaves the store). Windows only installs the package once
+# that certificate is trusted on the PC (see the printed command; needs admin once).
+param([string]$Profile = "fast")
+$ErrorActionPreference = "Stop"
+$root = Split-Path $PSScriptRoot
+$out = Join-Path $root "target\$Profile"
+$sdk = Join-Path $root "target\tools\sdkbt\bin\10.0.28000.0\x64"
+$version = ((Select-String -Path (Join-Path $root "app\Cargo.toml") -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value)
+$v4 = (($version -split '[.-]')[0..2] + '0') -join '.'
+
+$dll = Join-Path $out "opendrime_shell.dll"
+if (-not (Test-Path $dll)) { throw "build the workspace first ($dll missing)" }
+Copy-Item $dll (Join-Path $out "OpenDrimeShell.dll") -Force
+
+$stage = Join-Path $root "target\shellext-stage"
+Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory $stage | Out-Null
+(Get-Content (Join-Path $PSScriptRoot "AppxManifest.xml") -Raw).Replace("@VERSION@", $v4) |
+    Set-Content (Join-Path $stage "AppxManifest.xml") -Encoding utf8
+Copy-Item (Join-Path $root "app\icons\128x128.png") (Join-Path $stage "logo.png")
+
+$msix = Join-Path $out "OpenDrime.ShellExt.msix"
+& "$sdk\makeappx.exe" pack /d $stage /p $msix /nv /o | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "makeappx failed" }
+
+$cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object Subject -eq "CN=OpenDrime" |
+    Sort-Object NotAfter -Descending | Select-Object -First 1
+if (-not $cert) {
+    $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=OpenDrime" -CertStoreLocation Cert:\CurrentUser\My `
+        -KeyUsage DigitalSignature -FriendlyName "OpenDrime package signing" -NotAfter (Get-Date).AddYears(10) `
+        -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+}
+Export-Certificate -Cert $cert -FilePath (Join-Path $out "OpenDrime-signing.cer") | Out-Null
+& "$sdk\signtool.exe" sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msix | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "signtool failed" }
+"shell extension $v4 packaged: $msix (cert $($cert.Thumbprint))"

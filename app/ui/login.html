@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sign in · OpenDrime</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; background: #0b2a23; color: #eef3f1; --ink: #eef3f1; --ink-2: #c4d3ce; --ink-3: #93aaa3; --surface: #12382f; --surface-2: #164237; --line: #ffffff1f; --line-2: #ffffff12; --accent: #58e26e; --accent-hover: #7cec8e; --accent-ink: #0b2a23; --accent-soft: #58e26e26; color-scheme: dark; }
+  .titlebar { color: #eef3f1; }
+  .winctl button { color: #ffffffb0; }
+  .winctl button:hover { background: #ffffff1a; color: #fff; }
+  .wrap { flex: 1; display: flex; flex-direction: column; padding: 0 36px 26px; }
+  .brand { display: flex; align-items: center; gap: 12px; margin: 18px 0 26px; }
+  .brand .mark { width: 40px; height: 40px; color: #58e26e; }
+  .brand b { font: 700 22px var(--font-display); letter-spacing: -.01em; }
+  .steps { display: flex; gap: 8px; margin-bottom: 22px; }
+  .steps i { flex: 1; height: 4px; border-radius: 4px; background: #ffffff1f; transition: background .2s; }
+  .steps i.on { background: #58e26e; }
+  .step { display: none; flex-direction: column; flex: 1; animation: fadein .2s ease-out; }
+  .step.on { display: flex; }
+  .kicker { font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #58e26e; }
+  h1 { font: 700 26px/1.15 var(--font-display); margin: 8px 0 10px; letter-spacing: -.01em; }
+  .lead { color: var(--ink-2); margin: 0 0 22px; font-size: 14px; line-height: 1.55; }
+  .panel { background: var(--surface); border: 1px solid var(--line-2); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .path { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; background: #0e2d25; padding: 9px 12px; border-radius: 8px; }
+  .input { background: #0e2d25; border-color: #ffffff26; }
+  .actions { margin-top: auto; display: flex; gap: 10px; padding-top: 20px; }
+  .actions .btn { flex: 1; height: 42px; font-size: 14px; }
+  .btn { background: transparent; border-color: #ffffff2e; color: #eef3f1; }
+  .btn:hover { background: #ffffff12; }
+  .btn.primary { background: #58e26e; color: #0b2a23; box-shadow: none; }
+  .btn.primary:hover { background: #7cec8e; }
+  .err { color: #ff8a9a; font-size: 12.5px; min-height: 18px; }
+  .foot { font-size: 11.5px; color: var(--ink-3); display: flex; gap: 6px; align-items: center; justify-content: center; margin-top: 14px; }
+  .waiting { display: none; align-items: center; gap: 12px; }
+  body.waiting .waiting { display: flex; }
+  body.waiting #go { display: none; }
+  .spinner { border-color: #ffffff2e; border-top-color: #58e26e; }
+</style>
+</head>
+<body>
+<div class="titlebar" data-drag><span class="title">OpenDrime</span>
+  <div class="winctl"><button data-win="min" id="wmin" aria-label="Minimize"></button><button data-win="close" class="close" id="wclose" aria-label="Close"></button></div></div>
+<div class="wrap">
+  <div class="brand" data-drag><div class="mark" id="mark"></div><b>OpenDrime</b></div>
+  <div class="steps"><i id="s1" class="on"></i><i id="s2"></i><i id="s3"></i></div>
+
+  <section class="step on" id="step1">
+    <div class="kicker">STEP 1 OF 3</div>
+    <h1>Sign in with Drime</h1>
+    <p class="lead">Your browser opens drime.cloud. You sign in there, so OpenDrime never sees your password.</p>
+    <div class="panel">
+      <div class="row" id="p1"></div>
+      <div class="row" id="p2"></div>
+    </div>
+    <div class="actions">
+      <button class="btn primary" id="go">Sign in with Drime</button>
+      <div class="waiting grow"><span class="spinner"></span><span class="grow small">Finish signing in in your browser…</span><button class="btn" id="cancel" style="flex:none;height:36px">Cancel</button></div>
+    </div>
+    <div class="err" id="err1"></div>
+  </section>
+
+  <section class="step" id="step2">
+    <div class="kicker">STEP 2 OF 3</div>
+    <h1>Pick a home for your files</h1>
+    <p class="lead">One folder in Explorer. Everything shows up at once and takes no space until you open it.</p>
+    <div class="panel">
+      <label class="small muted" for="root">Sync folder</label>
+      <div class="path ellipsis" id="root">—</div>
+      <button class="btn" id="change" style="align-self:flex-start">Choose another folder…</button>
+    </div>
+    <div class="err" id="err2"></div>
+    <div class="actions"><button class="btn primary" id="next2">Use this folder</button></div>
+  </section>
+
+  <section class="step" id="step3">
+    <div class="kicker">STEP 3 OF 3</div>
+    <h1>Add your Vault</h1>
+    <p class="lead" id="vlead">Enter your Vault Pass to decrypt your Vault on this PC. You can also do this later from the tray.</p>
+    <form class="panel" id="vform">
+      <label class="small muted" for="vpass">Vault Pass</label>
+      <input class="input" id="vpass" type="password" autocomplete="off" placeholder="Your Vault Pass">
+      <div class="err" id="err3"></div>
+    </form>
+    <div class="actions"><button class="btn" id="skip">Skip for now</button><button class="btn primary" id="unlock">Unlock Vault</button></div>
+  </section>
+
+  <div class="foot" id="foot"></div>
+</div>
+<script type="module">
+import { invoke, icon, markArrowSvg, wireWindowControls } from './app.js';
+const $ = (s) => document.querySelector(s);
+$('#mark').innerHTML = markArrowSvg;
+$('#wmin').innerHTML = icon('min', 'sm');
+$('#wclose').innerHTML = icon('x', 'sm');
+$('#p1').innerHTML = icon('feather') + '<span class="small"><b>Zero disk space</b> until you open a file.</span>';
+$('#p2').innerHTML = icon('lock') + '<span class="small"><b>Vault included</b>, decrypted on this PC.</span>';
+$('#foot').innerHTML = icon('shield', 'sm') + 'Unofficial client for Drime';
+wireWindowControls();
+
+function go(n) {
+  [1, 2, 3].forEach((i) => { $('#step' + i).classList.toggle('on', i === n); $('#s' + i).classList.toggle('on', i <= n); });
+}
+let cfg;
+async function toStep2() {
+  const st = await invoke('get_state');
+  cfg = st.config;
+  $('#root').textContent = cfg.root;
+  go(2);
+}
+let cancelled = false;
+$('#go').onclick = async () => {
+  cancelled = false; $('#err1').textContent = '';
+  document.body.classList.add('waiting');
+  try { await invoke('sign_in'); await toStep2(); }
+  catch (e) { if (!cancelled) $('#err1').textContent = String(e); }
+  document.body.classList.remove('waiting');
+};
+$('#cancel').onclick = () => { cancelled = true; invoke('cancel_sign_in'); document.body.classList.remove('waiting'); };
+$('#change').onclick = async () => { const p = await invoke('pick_folder'); if (p) { cfg.root = p; $('#root').textContent = p; } };
+$('#next2').onclick = async () => {
+  $('#err2').textContent = '';
+  const st = await invoke('get_state');
+  if (cfg.root !== st.config.root) {
+    try { await invoke('save_config', { config: cfg }); } catch (e) { $('#err2').textContent = String(e); return; }
+  }
+  const s2 = await invoke('get_state');
+  if (!s2.vault.exists || s2.vault.unlocked) return invoke('finish_onboarding');
+  go(3);
+  setTimeout(() => $('#vpass').focus(), 50);
+};
+async function unlock(e) {
+  e?.preventDefault();
+  if (!$('#vpass').value) return;
+  $('#unlock').innerHTML = '<span class="spinner sm" style="border-top-color:#0b2a23"></span>'; $('#unlock').disabled = true;
+  try { await invoke('unlock_vault', { password: $('#vpass').value }); await invoke('finish_onboarding'); }
+  catch (err) { $('#err3').textContent = String(err); $('#unlock').textContent = 'Unlock Vault'; $('#unlock').disabled = false; }
+}
+$('#vform').onsubmit = unlock;
+$('#unlock').onclick = unlock;
+$('#skip').onclick = () => invoke('finish_onboarding');
+</script>
+</body>
+</html>

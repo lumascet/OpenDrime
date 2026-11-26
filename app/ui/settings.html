@@ -1,0 +1,979 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings · OpenDrime</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; }
+  .shell { flex: 1; display: flex; min-height: 0; }
+  nav { width: 210px; flex: none; padding: 6px 10px 14px; display: flex; flex-direction: column; gap: 2px; }
+  nav button {
+    display: flex; align-items: center; gap: 11px; height: 38px; padding: 0 12px; border-radius: 9px; border: 0;
+    background: transparent; cursor: pointer; text-align: left; font-weight: 550; color: var(--ink-2); position: relative;
+  }
+  nav button:hover { background: var(--hover); color: var(--ink); }
+  nav button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+  nav button.on::before { content: ""; position: absolute; left: 0; top: 11px; bottom: 11px; width: 3px; border-radius: 3px; background: var(--accent); }
+  nav .spacer { flex: 1; }
+  main { flex: 1; overflow-y: auto; padding: 4px 26px 26px 14px; }
+  h1 { font: 700 21px/1.2 var(--font-display); margin: 6px 0 4px; letter-spacing: -.01em; }
+  .desc { color: var(--ink-2); margin: 0 0 18px; }
+  .card { background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: var(--shadow-sm); margin-bottom: 14px; overflow: hidden; }
+  .card .row { padding: 14px 16px; gap: 14px; }
+  .card .row + .row { border-top: 1px solid var(--line-2); }
+  .card .row .label b { display: block; font-weight: 600; }
+  .card .row .label span { font-size: 12px; color: var(--ink-2); }
+  .ricon { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-2); color: var(--ink-2); flex: none; }
+  .avatar { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; font: 700 19px var(--font-display); color: #fff; background: linear-gradient(135deg, var(--brand-2), var(--brand)); flex: none; }
+  .path { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; background: var(--surface-2); padding: 6px 10px; border-radius: 7px; }
+  .tree { max-height: 300px; overflow-y: auto; padding: 6px 8px 8px; }
+  .node { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px; border-radius: 7px; }
+  .node:hover { background: var(--hover); }
+  .node .tw { width: 20px; height: 20px; border: 0; background: transparent; cursor: pointer; display: grid; place-items: center; color: var(--ink-3); border-radius: 5px; padding: 0; }
+  .node .tw:hover { background: var(--hover); color: var(--ink); }
+  .node .tw .icon { width: 14px; height: 14px; transition: transform .12s; }
+  .node .tw.open .icon { transform: rotate(90deg); }
+  .node input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+  .node .ficon { color: var(--brand-2); }
+  .node.locked { color: var(--ink-3); }
+  .kids { margin-left: 22px; }
+  .note { display: flex; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--accent-soft); color: var(--ink); font-size: 12.5px; margin-bottom: 14px; }
+  .note .icon { color: var(--accent); margin-top: 1px; }
+  .note.info { background: color-mix(in srgb, var(--info) 10%, transparent); }
+  .note.info .icon { color: var(--info); }
+  input[type=range] { accent-color: var(--accent); width: 220px; }
+  .savebar {
+    position: sticky; bottom: 0; margin: 10px -26px -26px -14px; padding: 12px 26px 14px 14px; display: none; gap: 8px; justify-content: flex-end;
+    background: linear-gradient(transparent, var(--bg) 30%);
+  }
+  .savebar.show { display: flex; animation: fadein .15s ease-out; }
+  section { display: none; animation: fadein .15s ease-out; }
+  section.on { display: block; }
+  .stgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .stgrid .card { margin: 0; padding: 14px 16px; }
+  .stgrid .k { font-size: 12px; color: var(--ink-2); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .stgrid .v { font: 700 20px/1.3 var(--font-display); margin-top: 4px; }
+  .stgrid .s { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+  .kv { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; font-size: 12.5px; }
+  .kv span:nth-child(odd) { color: var(--ink-2); }
+</style>
+</head>
+<body>
+<div class="titlebar" data-drag>
+  <div class="mark" id="mark" style="width:22px;height:22px;border-radius:6px"></div>
+  <span class="title">OpenDrime Settings</span>
+  <div class="winctl"><button data-win="min" id="wmin"></button><button data-win="close" class="close" id="wclose"></button></div>
+</div>
+<div class="shell">
+  <nav id="nav">
+    <button data-s="account"></button>
+    <button data-s="status"></button>
+    <button data-s="sync"></button>
+    <button data-s="backup"></button>
+    <button data-s="vault"></button>
+    <button data-s="network"></button>
+    <button data-s="conflicts"></button>
+    <button data-s="activity"></button>
+    <button data-s="trash"></button>
+    <div class="spacer"></div>
+    <button data-s="about"></button>
+  </nav>
+  <main>
+    <section id="s-account">
+      <h1>Account</h1><p class="desc">The Drime account this PC syncs with.</p>
+      <div class="card"><div class="row">
+        <div class="avatar" id="avatar">?</div>
+        <div class="grow"><b style="font-size:15px" id="acc-name">—</b><div class="muted" id="acc-email"></div><div class="tiny faint" id="acc-id"></div></div>
+        <button class="btn" id="b-web"></button>
+      </div>
+      <div class="row"><div class="ricon" id="i-lang"></div>
+        <div class="label grow"><b>Language</b><span>Language of OpenDrime. Applies right away.</span></div>
+        <select class="input" id="s-lang" style="width:200px" aria-label="Language">
+          <option value="auto">Automatic (Windows)</option><option value="en">English</option><option value="de">Deutsch</option></select></div>
+      <div class="row"><div class="ricon" id="i-reauth"></div>
+        <div class="label grow"><b>Sign in again</b><span>Renews the sign-in and grants newer permissions (share links). Syncing keeps running.</span></div>
+        <button class="btn" id="b-reauth">Sign in again</button></div>
+      <div class="row"><div class="ricon" id="i-signout"></div>
+        <div class="label grow"><b>Sign out</b><span>Stops syncing and removes the sign-in and the Vault keys from this PC. Files that were downloaded stay in the folder.</span></div>
+        <button class="btn danger" id="b-signout">Sign out</button></div></div>
+    </section>
+
+    <section id="s-status">
+      <h1>Status</h1><p class="desc">What OpenDrime is doing right now.</p>
+      <div class="stgrid" id="st-grid"></div>
+      <h3 style="margin:22px 0 10px;font:650 14.5px var(--font-display)">Transfers</h3>
+      <div class="card" id="st-xfer"></div>
+      <h3 style="margin:22px 0 10px;font:650 14.5px var(--font-display)">Latest problems</h3>
+      <div class="card" id="st-issues"></div>
+    </section>
+
+    <section id="s-sync">
+      <h1>Storage &amp; folders</h1><p class="desc">What lives on this PC and what stays on Drime.</p>
+      <div class="card"><div class="row" style="display:block">
+        <div class="row" style="padding:0;gap:10px;margin-bottom:10px"><b class="grow" style="font-size:14px">Space on this PC</b><span class="small muted" id="st-text"></span></div>
+        <div style="height:12px;border-radius:12px;background:var(--line);overflow:hidden"><i id="st-bar" style="display:block;height:100%;width:0;background:var(--accent);border-radius:12px;min-width:3px;transition:width .4s"></i></div>
+        <div class="row" style="padding:12px 0 0;gap:18px"><span class="small muted grow" id="st-note">Online-only files take no space here.</span>
+          <button class="btn" id="b-free">Free up space now</button></div>
+      </div></div>
+      <h3 style="margin:22px 0 10px;font:650 14.5px var(--font-display)">What uses your Drime storage</h3>
+      <div class="card" id="bd"><div class="row"><span class="spinner sm"></span><span class="muted">Calculating…</span></div></div>
+      <h3 style="margin:22px 0 4px;font:650 14.5px var(--font-display)">Clean up</h3>
+      <p class="desc small" style="margin-bottom:10px">Files with the same name and size in different places, and large files nobody changed for a year. Selected files go to the Drime trash, where you can still restore them.</p>
+      <div class="card" id="cu"><div class="row"><span class="spinner sm"></span><span class="muted">Looking…</span></div></div>
+      <h3 style="margin:22px 0 4px;font:650 14.5px var(--font-display)">Storage check</h3>
+      <p class="desc small" style="margin-bottom:10px">Reads a little of every Vault file from Drime's storage, slowly, to find files that are listed but can't be read. Nothing is changed.</p>
+      <div class="card"><div class="row"><div class="ricon" id="i-scheck"></div>
+        <div class="label grow"><b>Check in the background</b><span id="sc-text">…</span></div>
+        <label class="switch"><input type="checkbox" id="c-scheck"><span></span></label></div></div>
+      <h3 style="margin:22px 0 4px;font:650 14.5px var(--font-display)">Keep on this PC</h3>
+      <p class="desc small" style="margin-bottom:10px">"Always on this PC" downloads a folder and keeps it available offline. "On demand" downloads files only when you open them.</p>
+      <div class="card" id="keep"><div class="row"><span class="spinner sm"></span><span class="muted">Loading…</span></div></div>
+      <h3 style="margin:22px 0 10px;font:650 14.5px var(--font-display)">Sync folder</h3>
+      <div class="card">
+        <div class="row"><div class="ricon" id="i-folder"></div>
+          <div class="label grow"><b>Sync folder</b><div class="path ellipsis" id="root" style="margin-top:6px"></div></div>
+          <button class="btn" id="b-openroot">Open</button><button class="btn" id="b-change">Change…</button></div>
+        <div class="row"><div class="ricon" id="i-drive"></div>
+          <div class="label grow"><b>Sync my Drive</b><span>Your Drime files, in the <i>Drive</i> folder.</span></div>
+          <label class="switch"><input type="checkbox" id="c-drive"><span></span></label></div>
+        <div class="row"><div class="ricon" id="i-vault2"></div>
+          <div class="label grow"><b>Sync my Vault</b><span>Encrypted files, in the <i>Vault</i> folder. Needs the Vault to be unlocked.</span></div>
+          <label class="switch"><input type="checkbox" id="c-vault"><span></span></label></div>
+        <div class="row"><div class="ricon" id="i-bigdel"></div>
+          <div class="label grow"><b>Confirm big deletes</b><span>More files or more MB than this within a minute are held until you allow them. 0 means no limit.</span></div>
+          <input class="input" id="n-delfiles" type="number" min="0" style="width:90px" title="Files"><span class="small muted">files</span>
+          <input class="input" id="n-delmb" type="number" min="0" style="width:90px" title="MB"><span class="small muted">MB</span></div>
+        <div class="row"><div class="ricon" id="i-notify"></div>
+          <div class="label grow"><b>Notifications</b><span>Problems, finished large uploads, storage almost full and backup errors. Never one per file.</span></div>
+          <label class="switch"><input type="checkbox" id="c-notify"><span></span></label></div>
+        <div class="row"><div class="ricon" id="i-start"></div>
+          <div class="label grow"><b>Start with Windows</b><span>Keep OpenDrime in the tray after you sign in to Windows.</span></div>
+          <label class="switch"><input type="checkbox" id="c-start"><span></span></label></div>
+      </div>
+      <h3 style="margin:22px 0 4px;font:650 14.5px var(--font-display)">Team workspaces</h3>
+      <p class="desc small" style="margin-bottom:10px">Each synced workspace gets its own folder next to your sync folder and its own entry in Explorer.</p>
+      <div class="card" id="ws"><div class="row"><span class="spinner sm"></span><span class="muted">Loading…</span></div></div>
+      <h3 style="margin:22px 0 4px;font:650 14.5px var(--font-display)">Drive folders to sync</h3>
+      <p class="desc small" style="margin-bottom:10px">Unticked folders are not synced to this PC. Their files stay on Drime.</p>
+      <div class="card"><div class="tree" id="tree"><div class="row" style="padding:10px"><span class="spinner sm"></span><span class="muted">Loading folders…</span></div></div></div>
+      <h3 style="margin:22px 0 4px;font:650 14.5px var(--font-display)">Protected folders</h3>
+      <p class="desc small" style="margin-bottom:10px">OpenDrime never syncs, changes, moves or deletes these Drive folders or the folders above them. Meant for data of other programs.</p>
+      <div class="card" id="prot"><div class="row small muted">Loading…</div></div>
+    </section>
+
+    <section id="s-backup">
+      <h1>Backup</h1><p class="desc">Copy folders from this PC to Drime, one way. They appear on drime.cloud under <i>Backups</i>, read-only.</p>
+      <div class="row" style="padding:0 0 12px;gap:8px">
+        <span class="grow small muted" id="bk-sum"></span>
+        <label class="row small" style="padding:0;gap:6px" title="Back up into your Vault, end-to-end encrypted, instead of Drime's Backups"><input type="checkbox" id="bk-enc" style="accent-color:var(--accent)"> Encrypt in my Vault</label>
+        <button class="btn" id="bk-now">Back up now</button>
+        <button class="btn primary" id="bk-add">Add folder…</button>
+      </div>
+      <div class="row" id="bk-presets" style="padding:0 0 12px;gap:8px;flex-wrap:wrap"></div>
+      <div id="bk-list"></div>
+      <h3 style="margin:22px 0 4px;font:650 14.5px var(--font-display)">Restore</h3>
+      <p class="desc small" style="margin-bottom:10px">Get files back from any backup on your Drime account, also from other PCs. Nothing is overwritten: a file that differs is restored next to yours as <i>name (restored)</i>.</p>
+      <div class="card" id="rs">
+        <div class="row" style="gap:10px">
+          <select class="input grow" id="rs-backup" aria-label="Backup to restore from"><option value="">Loading backups…</option></select>
+          <button class="btn" id="rs-load">Browse files</button>
+        </div>
+        <div id="rs-body" hidden>
+          <div class="row" style="gap:10px;padding-top:0">
+            <input class="input grow" id="rs-filter" placeholder="Filter by name or folder" aria-label="Filter files">
+            <label class="row small" style="padding:0;gap:6px;flex:none"><input type="checkbox" id="rs-all" style="accent-color:var(--accent)"> All</label>
+          </div>
+          <div class="tree" id="rs-tree" style="max-height:280px"></div>
+          <div class="row" style="gap:10px;flex-wrap:wrap">
+            <span class="small muted grow" id="rs-sel">Nothing selected</span>
+            <select class="input" id="rs-where" style="width:220px" aria-label="Restore to"></select>
+            <button class="btn primary" id="rs-go" disabled>Restore</button>
+          </div>
+        </div>
+        <div class="row" id="rs-prog" hidden style="display:block"></div>
+      </div>
+      <div class="card"><div class="row"><div class="ricon" id="i-bkint"></div>
+        <div class="label grow"><b>Back up changes</b><span>New and changed files are uploaded on this schedule. Each run only uploads what changed.</span></div>
+        <select class="input" id="bk-int" style="width:170px">
+          <option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every hour</option>
+          <option value="360">Every 6 hours</option><option value="1440">Once a day</option></select></div></div>
+      <div class="note info"><span id="i-bknote"></span><div>Files deleted on this PC stay in the backup, and an edited file keeps its previous content as a version on Drime. Online-only files (for example from OneDrive) are skipped and never downloaded for a backup.</div></div>
+    </section>
+
+    <section id="s-vault">
+      <h1>Vault</h1><p class="desc">Drime's end-to-end encrypted space. Files are decrypted on this PC as you open them.</p>
+      <div id="vault-body"></div>
+      <div class="note info"><span id="i-note"></span><div>OpenDrime derives your keys from the Vault Pass with scrypt, like the Drime web app. It keeps them encrypted for your Windows account (DPAPI), so the Vault stays available after a restart. Lock the Vault to remove them.</div></div>
+    </section>
+
+    <section id="s-network">
+      <h1>Network</h1><p class="desc">How hard OpenDrime may use the Drime API.</p>
+      <div class="card">
+        <div class="row"><div class="ricon" id="i-gauge"></div>
+          <div class="label grow"><b>API requests per minute</b><span>Drime allows 10,000 per minute for your whole account, shared with every app and your backups.</span></div>
+          <input type="range" id="r-rate" min="200" max="10000" step="100"><b id="rate-v" style="width:48px;text-align:right"></b></div>
+        <div class="row"><div class="ricon" id="i-interval"></div>
+          <div class="label grow"><b>Check Drime for changes</b><span>How often remote changes are picked up.</span></div>
+          <select class="input" id="s-interval" style="width:150px">
+            <option value="30">Every 30 seconds</option><option value="60">Every minute</option>
+            <option value="300">Every 5 minutes</option><option value="900">Every 15 minutes</option></select></div>
+      </div>
+      <h3 style="margin:22px 0 10px;font:650 14.5px var(--font-display)">Bandwidth</h3>
+      <div class="card">
+        <div class="row"><div class="ricon" id="i-up"></div>
+          <div class="label grow"><b>Upload limit</b><span>For syncing and backups together.</span></div>
+          <select class="input" id="s-up" style="width:150px"></select></div>
+        <div class="row"><div class="ricon" id="i-down"></div>
+          <div class="label grow"><b>Download limit</b><span>Opening a file can take longer with a low limit.</span></div>
+          <select class="input" id="s-down" style="width:150px"></select></div>
+        <div class="row"><div class="ricon" id="i-day"></div>
+          <div class="label grow"><b>Only limit from 07:00 to 23:00</b><span>Full speed at night.</span></div>
+          <label class="switch"><input type="checkbox" id="c-day"><span></span></label></div>
+        <div class="row"><div class="ricon" id="i-metered"></div>
+          <div class="label grow"><b>Pause on metered connections</b><span>Mobile data, hotspots and Wi-Fi set as metered in Windows. Opening files still works.</span></div>
+          <label class="switch"><input type="checkbox" id="c-metered"><span></span></label></div>
+        <div class="row"><div class="ricon" id="i-battery"></div>
+          <div class="label grow"><b>Pause on battery</b><span>Sync and backups wait until the laptop is plugged in.</span></div>
+          <label class="switch"><input type="checkbox" id="c-battery"><span></span></label></div>
+      </div>
+    </section>
+
+    <section id="s-conflicts">
+      <h1>Conflicts</h1><p class="desc">When a file changed here and on Drime at the same time, OpenDrime keeps both: yours as <i>name (local conflict)</i>. Decide which one stays.</p>
+      <div id="cf-list"></div>
+    </section>
+
+    <section id="s-activity">
+      <h1>Activity</h1><p class="desc">Everything OpenDrime did, newest first, kept across restarts.</p>
+      <div class="row" style="padding:0 0 12px;gap:8px">
+        <input class="input grow" id="h-q" placeholder="Filter by file or folder" aria-label="Filter activity">
+        <select class="input" id="h-kind" style="width:170px" aria-label="Kind">
+          <option value="">Everything</option><option value="upload">Uploads</option><option value="download">Downloads</option>
+          <option value="delete">Deletes</option><option value="rename">Renames</option><option value="move">Moves</option>
+          <option value="remote_new">New on Drime</option><option value="remote_change">Changed on Drime</option><option value="remote_delete">Deleted on Drime</option>
+          <option value="backup">Backups</option><option value="restore">Restores</option><option value="errors">Problems only</option></select>
+      </div>
+      <div class="card" id="h-list"><div class="row"><span class="spinner sm"></span></div></div>
+      <div class="row" style="padding:12px 0;justify-content:center;gap:8px"><button class="btn" id="h-prev">Newer</button><span class="small muted" id="h-page"></span><button class="btn" id="h-next">Older</button></div>
+    </section>
+
+    <section id="s-trash">
+      <h1>Trash</h1><p class="desc">Files and folders deleted from your Drime. Restore them, or delete them for good.</p>
+      <div class="row" style="padding:0 0 12px;gap:8px">
+        <select class="input" id="t-area"><option value="drive">Drive</option><option value="vault">Vault</option></select>
+        <label class="row small" style="padding:0;gap:6px"><input type="checkbox" id="t-all" style="accent-color:var(--accent)"> Select all</label>
+        <span class="grow small muted" id="t-count"></span>
+        <button class="btn" id="t-restore" disabled>Restore</button>
+        <button class="btn danger" id="t-delete" disabled>Delete forever</button>
+        <button class="btn danger" id="t-empty">Empty trash</button>
+      </div>
+      <div class="card" id="t-list"><div class="row"><span class="spinner sm"></span><span class="muted">Loading…</span></div></div>
+      <div class="row" style="padding:12px 0;justify-content:center;gap:8px"><button class="btn" id="t-prev">Newer</button><span class="small muted" id="t-page"></span><button class="btn" id="t-next">Older</button></div>
+      <div class="note info"><span id="i-tnote"></span><div>Vault files can be restored here. To delete them for good, use drime.cloud.</div></div>
+    </section>
+
+    <section id="s-about">
+      <h1>About</h1><p class="desc">OpenDrime, an unofficial on-demand sync client for Drime.</p>
+      <div class="card"><div class="row" style="align-items:flex-start">
+        <div class="mark" id="mark2" style="width:52px;height:52px;border-radius:14px"></div>
+        <div class="grow"><b style="font-size:15px">OpenDrime <span class="muted" id="ver"></span></b>
+          <p class="small muted" style="margin:4px 0 12px">Built on the Windows Cloud Files API. Vault encryption is compatible with Drime (rclone-crypt based).</p>
+          <div class="kv" id="kv"></div></div></div></div>
+      <div class="card">
+        <div class="row"><div class="ricon" id="i-upd"></div>
+          <div class="label grow"><b>Updates</b><span id="upd-text">Checks the latest release of a GitHub repository once a day and tells you when there's a newer version. Nothing is downloaded on its own.</span></div>
+          <button class="btn" id="upd-check">Check now</button></div>
+        <div class="row" style="gap:8px"><input class="input grow" id="upd-repo" placeholder="owner/repository (empty = no update check)" aria-label="GitHub repository for updates">
+          <button class="btn" id="upd-save">Save</button></div>
+        <div class="row" id="upd-inst"><div class="ricon" id="i-inst"></div><div class="label grow"><b>Installation</b><span id="inst-text"></span></div></div>
+      </div>
+    </section>
+
+    <div class="savebar" id="savebar"><span class="grow small muted" style="align-self:center">Changes restart syncing.</span>
+      <button class="btn" id="b-revert">Discard</button><button class="btn primary" id="b-save">Save changes</button></div>
+  </main>
+</div>
+
+<script type="module">
+import { invoke, listen, icon, markSvg, esc, nm, fmtNum, fmtBytes, fmtAgo, plural, toast, wireWindowControls, setLanguage } from './app.js';
+const $ = (s) => document.querySelector(s);
+let state, cfg, orig;
+const NAV = { account: ['user', 'Account'], status: ['gauge', 'Status'], sync: ['folder', 'Storage & folders'], backup: ['backup', 'Backup'], conflicts: ['alert', 'Conflicts'], activity: ['sync', 'Activity'], vault: ['lock', 'Vault'], network: ['gauge', 'Network'], trash: ['trash', 'Trash'], about: ['info', 'About'] };
+document.querySelectorAll('nav button').forEach((b) => { const [i, t] = NAV[b.dataset.s]; b.innerHTML = icon(i) + t; });
+$('#mark').innerHTML = markSvg; $('#mark2').innerHTML = markSvg;
+$('#wmin').innerHTML = icon('min', 'sm'); $('#wclose').innerHTML = icon('x', 'sm');
+for (const [id, i] of Object.entries({ 'i-tnote': 'info',  'i-signout': 'logout', 'i-folder': 'folder', 'i-drive': 'globe', 'i-vault2': 'lock', 'i-start': 'play', 'i-gauge': 'gauge', 'i-interval': 'sync', 'i-note': 'shield', 'i-bkint': 'backup', 'i-bknote': 'info', 'i-notify': 'alert', 'i-reauth': 'key', 'i-lang': 'globe', 'i-upd': 'down', 'i-inst': 'folder', 'i-up': 'up', 'i-down': 'down', 'i-day': 'sync', 'i-metered': 'globe', 'i-battery': 'gauge' })) $('#' + id).innerHTML = icon(i);
+const LIMITS = [[0, 'Unlimited'], [5, '5 Mbit/s'], [10, '10 Mbit/s'], [25, '25 Mbit/s'], [50, '50 Mbit/s'], [100, '100 Mbit/s'], [250, '250 Mbit/s']];
+for (const sel of ['#s-up', '#s-down']) $(sel).innerHTML = LIMITS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+$('#b-web').innerHTML = icon('external', 'sm') + 'Drime web';
+wireWindowControls();
+
+function show(sec) {
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.s === sec));
+  document.querySelectorAll('section').forEach((s) => s.classList.toggle('on', s.id === 's-' + sec));
+  if (sec === 'sync') { loadTree(); loadKeep(); storageFill(); loadBreakdown(); loadCleanup(); loadWorkspaces(); }
+  if (sec === 'trash') loadTrash(1);
+  if (sec === 'activity') loadHistory(0);
+  if (sec === 'conflicts') loadConflicts();
+  if (sec === 'about') loadUpdate();
+  clearInterval(bkTimer); clearInterval(stTimer);
+  if (sec === 'status') { loadStatus(); stTimer = setInterval(loadStatus, 1500); }
+  if (sec === 'backup') { loadBackups(); loadPresets(); bkTimer = setInterval(loadBackups, 2000); rsLoadBackups(); invoke('backup_restore_status').then(rsProgress); }
+}
+
+// ---- conflicts
+function lineDiff(a, b) {
+  // longest common subsequence over lines (bounded), then marks for both sides
+  const A = a.split('\n').slice(0, 2000), B = b.split('\n').slice(0, 2000);
+  const n = A.length, m = B.length;
+  const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const left = [], right = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && A[i] === B[j]) { left.push(['', A[i++]]); right.push(['', B[j++]]); }
+    else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) { right.push(['add', B[j++]]); left.push(['gap', '']); }
+    else { left.push(['del', A[i++]]); right.push(['gap', '']); }
+  }
+  return [left, right];
+}
+const CF_BG = { add: 'color-mix(in srgb, var(--ok) 18%, transparent)', del: 'color-mix(in srgb, var(--err) 16%, transparent)', gap: 'var(--surface-2)', '': 'transparent' };
+async function loadConflicts() {
+  let list;
+  try { list = await invoke('list_conflicts'); } catch (e) { $('#cf-list').innerHTML = `<div class="card"><div class="row small">${esc(String(e))}</div></div>`; return; }
+  const nb = document.querySelector('nav button[data-s=conflicts]');
+  nb.innerHTML = icon('alert') + 'Conflicts' + (list.length ? ` <span class="pill err" style="margin-left:auto">${list.length}</span>` : '');
+  if (!list.length) { $('#cf-list').innerHTML = '<div class="card"><div class="row small muted">No conflicts. Everything has one version.</div></div>'; return; }
+  const when = (s) => { const d = new Date(String(s || '').replace(' ', 'T') + (String(s || '').endsWith('Z') ? '' : 'Z')); return isNaN(d) ? '' : d.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }); };
+  $('#cf-list').innerHTML = list.map((c, i) => `<div class="card" data-i="${i}">
+      <div class="row" style="align-items:flex-start"><div class="ricon" style="color:var(--warn)">${icon('file')}</div>
+        <div class="label grow" style="min-width:0"><b class="ellipsis">${nm(c.name)}</b><span class="ellipsis" style="display:block">${nm(c.folder.replace(/\\/g, ' › '))}</span>
+          <span style="display:block;margin-top:4px">On Drime: ${c.original_size != null ? fmtBytes(c.original_size) + ', ' + when(c.original_updated) : 'missing'} · Yours: ${fmtBytes(c.copy_size)}, ${when(c.copy_updated)}</span></div></div>
+      <div class="row" style="padding-top:0;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+        ${c.text ? `<button class="btn" data-a="diff">${icon('sliders', 'sm')}Compare</button>` : `<button class="btn" data-a="open">${icon('folder', 'sm')}Show both</button>`}
+        <button class="btn" data-a="both">Keep both</button>
+        <button class="btn" data-a="theirs">Keep Drime's</button>
+        <button class="btn primary" data-a="mine">Keep mine</button></div>
+      <div class="cf-diff" hidden></div></div>`).join('');
+  $('#cf-list').querySelectorAll('.card[data-i]').forEach((card) => {
+    const c = list[+card.dataset.i];
+    card.querySelectorAll('button[data-a]').forEach((b) => (b.onclick = async () => {
+      const a = b.dataset.a;
+      try {
+        if (a === 'open') { await invoke('backup_open', { path: c.folder ? c.copy.slice(0, c.copy.lastIndexOf('\\')) : c.copy }); return; }
+        if (a === 'diff') {
+          const box = card.querySelector('.cf-diff');
+          if (!box.hidden) { box.hidden = true; return; }
+          box.hidden = false; box.innerHTML = '<div class="row"><span class="spinner sm"></span></div>';
+          const t = await invoke('conflict_texts', { copy: c.copy, original: c.original });
+          const [l, r] = lineDiff(t.original ?? '', t.copy ?? '');
+          const col = (rows, title) => `<div style="min-width:0"><div class="small muted" style="font-weight:600;padding:6px 8px">${title}</div>` +
+            rows.map(([k, s]) => `<div style="font:12px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all;padding:0 8px;background:${CF_BG[k]};min-height:18px">${esc(s)}</div>`).join('') + '</div>';
+          box.innerHTML = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;max-height:360px;overflow:auto;border-top:1px solid var(--line-2);padding:6px 8px 10px">${col(l, 'On Drime')}${col(r, 'Yours')}</div>`;
+          return;
+        }
+        const label = { mine: 'Use your version for this file? Drime keeps the other one in the version history.', theirs: "Keep Drime's version and move your copy to the Drime trash?", both: 'Keep both as separate files?' }[a];
+        if (!confirmBox(label)) return;
+        toast(await invoke('resolve_conflict', { copy: c.copy, original: c.original, keep: a }));
+        setTimeout(loadConflicts, 2500);
+      } catch (e) { toast(String(e)); }
+    }));
+  });
+}
+
+// ---- status
+let stTimer = null;
+const ST_LABEL = { up_to_date: 'Up to date', syncing: 'Syncing', starting: 'Starting', paused: 'Paused', offline: 'Offline', error: 'Problem', signed_out: 'Signed out' };
+const rate = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB/s` : b >= 1e3 ? `${Math.round(b / 1e3)} KB/s` : '0');
+async function loadStatus() {
+  let s;
+  try { s = await invoke('status_info'); } catch (e) { $('#st-grid').innerHTML = `<div class="card small">${esc(String(e))}</div>`; return; }
+  const st = s.status || {};
+  const label = ST_LABEL[st.state] || st.state || '';
+  const tile = (k, v, sub) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub || ''}</div></div>`;
+  const bk = s.backups || [];
+  const bkLast = Math.max(0, ...bk.map((b) => b.last_run || 0));
+  const bkBad = bk.filter((b) => b.state === 'error').length;
+  const lim = (b) => (b ? `limit ${Math.round(b * 8 / 1e6)} Mbit/s` : 'no limit');
+  $('#st-grid').innerHTML = [
+    tile('State', esc(label), s.auto_paused ? `paused automatically: ${esc(s.auto_paused)}` : st.detail ? esc(String(st.detail)) : s.last_sync ? `last check ${fmtAgo(s.last_sync)}` : ''),
+    tile('Upload', rate(s.up_bps), lim(s.up_limit)),
+    tile('Download', rate(s.down_bps), lim(s.down_limit)),
+    tile('Waiting to upload', fmtNum(s.pending), s.pending ? 'local changes in the queue' : 'nothing queued'),
+    tile('Drime storage', s.stats?.account_total ? `${fmtBytes(s.stats.account_used)}` : '—', s.stats?.account_total ? `of ${fmtBytes(s.stats.account_total)}` : ''),
+    tile('On this PC', fmtBytes(s.stats?.local_bytes || 0), `of ${fmtBytes(s.stats?.synced_bytes || 0)} synced`),
+    tile('Backups', bk.length ? plural(bk.length, 'folder') : 'none', bk.length ? (bkBad ? `${bkBad} need attention` : bkLast ? `last ${fmtAgo(bkLast)}` : 'not run yet') : 'Settings › Backup'),
+    tile('Restore', s.restore?.running ? `${fmtNum(s.restore.done_files)} / ${fmtNum(s.restore.total_files)}` : 'idle', s.restore?.running ? esc(s.restore.current || '') : ''),
+    tile('Version', 'v' + esc(s.version), ''),
+  ].join('');
+  $('#st-xfer').innerHTML = s.transfers.length ? s.transfers.map((a) => {
+    const pct = a.total ? Math.min(100, (a.bytes / a.total) * 100) : 0;
+    return `<div class="row" style="padding:9px 16px;gap:12px"><span class="small" style="width:90px;font-weight:600">${esc(a.kind.replace('_', ' '))}</span>
+      <span class="grow ellipsis small">${nm(a.path.replace(/\\/g, ' › '))}</span>
+      ${a.total ? `<span style="width:140px;height:6px;border-radius:6px;background:var(--line);overflow:hidden;flex:none"><i style="display:block;height:100%;width:${pct}%;background:var(--accent)"></i></span>` : ''}
+      <span class="small muted" style="width:80px;text-align:right">${a.total ? fmtBytes(a.total) : ''}</span></div>`;
+  }).join('') : '<div class="row small muted">No transfers right now.</div>';
+  $('#st-issues').innerHTML = s.issues.length ? s.issues.map((i) => `<div class="row" style="padding:9px 16px;gap:12px;align-items:flex-start">
+      <span style="color:var(--err)">${icon('alert', 'sm')}</span><div class="grow" style="min-width:0"><div class="small" style="font-weight:550">${esc(i.message)}</div>
+      ${i.path ? `<div class="small muted ellipsis">${nm(i.path.replace(/\\/g, ' › '))}</div>` : ''}</div><span class="small muted">${fmtAgo(i.ts)}</span></div>`).join('')
+    : '<div class="row small muted">No problems.</div>';
+}
+
+// ---- backups
+let bkTimer, bkOpenEx = null, bkBusy = false;
+const BK_STATE = { idle: ['Up to date', 'ok'], scanning: ['Checking for changes…', 'info'], uploading: ['Backing up', 'info'], paused: ['Paused', 'warn'], error: ['Needs attention', 'err'], waiting: ['Waiting for the drive', 'warn'] };
+async function loadPresets() {
+  let p = [];
+  try { p = await invoke('backup_presets'); } catch { return; }
+  const left = p.filter((x) => !x.added);
+  $('#bk-presets').innerHTML = left.length ? `<span class="small muted">Quick add:</span>` + left.map((x, i) => `<button class="btn" data-p="${i}">${icon('plus', 'sm')}${esc(x.name)}</button>`).join('') : '';
+  $('#bk-presets').querySelectorAll('button').forEach((b) => (b.onclick = async () => {
+    const x = left[+b.dataset.p];
+    try { await invoke('backup_add_path', { path: x.path, encrypted: $('#bk-enc').checked }); toast(`Backing up ${x.name}`); loadPresets(); loadBackups(); } catch (e) { toast(String(e)); }
+  }));
+}
+async function loadBackups() {
+  let r;
+  try { r = await invoke('backup_status'); } catch (e) { $('#bk-list').innerHTML = `<div class="card"><div class="row small" style="color:var(--err)">${esc(e)}</div></div>`; return; }
+  // don't redraw while exclusions are being edited or a verification runs (it would undo both)
+  if (bkOpenEx || bkBusy || (document.activeElement && document.activeElement.closest && document.activeElement.closest('#bk-list textarea'))) return;
+  $('#bk-int').value = String(r.interval);
+  const jobs = r.jobs;
+  const total = jobs.reduce((a, j) => a + (j.bytes || 0), 0), files = jobs.reduce((a, j) => a + (j.files || 0), 0);
+  $('#bk-sum').textContent = jobs.length ? `${plural(jobs.length, 'folder')} · ${plural(files, 'file')} · ${fmtBytes(total)}${r.paused ? ' · syncing is paused, so are backups' : ''}` : '';
+  $('#bk-now').disabled = !jobs.length;
+  if (!jobs.length) {
+    $('#bk-list').innerHTML = `<div class="card"><div class="row" style="padding:26px 16px;flex-direction:column;gap:8px;text-align:center">
+      <div class="ricon" style="width:48px;height:48px;border-radius:14px">${icon('backup')}</div>
+      <b>No folders are backed up yet</b><span class="small muted">Add Documents, Desktop or a project folder. OpenDrime keeps a copy on Drime and updates it as you work.</span></div></div>`;
+    return;
+  }
+  $('#bk-list').innerHTML = jobs.map((j, i) => {
+    const [label, tone] = BK_STATE[j.state] || [j.state, ''];
+    const running = j.state === 'uploading' && j.todo_files > 0;
+    const pct = running ? Math.min(100, (j.done_bytes / Math.max(1, j.todo_bytes)) * 100) : 0;
+    const detail = running ? `${fmtNum(j.done_files)} of ${plural(j.todo_files, 'file')} · ${fmtBytes(j.done_bytes)} of ${fmtBytes(j.todo_bytes)}`
+      : `${plural(j.files, 'file')} · ${fmtBytes(j.bytes)}${j.last_run ? ' · last backup ' + fmtAgo(j.last_run) : ' · not backed up yet'}`;
+    const exOpen = bkOpenEx === j.path;
+    return `<div class="card" data-i="${i}"><div class="row" style="align-items:flex-start">
+        <div class="ricon" style="${j.state === 'error' ? 'color:var(--err)' : 'color:var(--accent)'}">${icon('folder')}</div>
+        <div class="label grow" style="min-width:0"><div style="display:flex;align-items:center;gap:8px;min-width:0"><b class="ellipsis" style="min-width:0">${nm(j.name)}</b><span class="pill ${tone}" style="flex:none">${label}</span></div>
+          <span class="ellipsis" style="display:block">${nm(j.path)}</span>
+          ${j.encrypted ? `<span style="display:block;margin-top:2px">${icon('lock', 'sm')} Encrypted in Vault/${esc(j.vault_dest || '')}</span>` : ''}
+          ${j.last_verify ? `<span style="display:block;margin-top:2px;color:${j.last_verify.mismatched.length || j.last_verify.errors.length ? 'var(--err)' : 'var(--ok)'}">${icon(j.last_verify.mismatched.length ? 'alert' : 'check', 'sm')} Verified ${fmtAgo(j.last_verify.ts)}: ${fmtNum(j.last_verify.checked)} files compared${j.last_verify.mismatched.length ? `, ${j.last_verify.mismatched.length} differed (backed up again)` : ', all identical'}${j.last_verify.errors.length ? `, ${j.last_verify.errors.length} could not be checked` : ''}</span>` : ''}
+          <span style="display:block;margin-top:4px">${detail}${j.failed ? ` · <b style="color:var(--err)">${plural(j.failed, 'file')} failed</b>` : ''}</span>
+          ${running ? `<div style="height:6px;border-radius:6px;background:var(--line);overflow:hidden;margin-top:8px"><i style="display:block;height:100%;width:${pct}%;background:var(--accent);transition:width .4s"></i></div>` : ''}
+          ${j.last_error ? `<span class="small" style="display:block;margin-top:6px;color:var(--err)">${esc(j.last_error)}</span>` : ''}
+        </div>
+      </div>
+      <div class="row" style="padding-top:0;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+        <button class="btn" data-a="open">${icon('folder', 'sm')}Open</button>
+        <button class="btn" data-a="pause">${j.state === 'paused' ? icon('play', 'sm') + 'Resume' : icon('pause', 'sm') + 'Pause'}</button>
+        <button class="btn" data-a="verify">${icon('check', 'sm')}Verify</button>
+        <button class="btn" data-a="ex">${icon('sliders', 'sm')}Exclude</button>
+        ${j.remote_id ? `<button class="btn" data-a="restore">${icon('down', 'sm')}Restore</button>` : ''}
+        <button class="btn danger" data-a="rm">${icon('x', 'sm')}Stop backing up</button>
+      </div>
+      <div class="row" style="display:${exOpen ? 'flex' : 'none'};flex-direction:column;align-items:stretch;gap:8px">
+        <span class="small muted">One per line. A name or pattern (<code>node_modules</code>, <code>*.iso</code>) skips matching files and folders anywhere; a path with a slash (<code>Games/Saves</code>) skips that folder. Temp files, <code>Thumbs.db</code> and <code>node_modules</code> are always skipped.</span>
+        <textarea class="input" rows="4" style="height:auto;font-family:ui-monospace,Consolas,monospace;font-size:12px">${esc((j.exclusions || []).join('\n'))}</textarea>
+        <div class="row" style="padding:0;gap:8px;justify-content:flex-end"><button class="btn" data-a="excancel">Cancel</button><button class="btn primary" data-a="exsave">Save exclusions</button></div>
+      </div></div>`;
+  }).join('');
+  $('#bk-list').querySelectorAll('.card').forEach((card) => {
+    const j = jobs[+card.dataset.i];
+    card.querySelectorAll('button[data-a]').forEach((b) => (b.onclick = async () => {
+      try {
+        switch (b.dataset.a) {
+          case 'open': await invoke('backup_open', { path: j.path }); break;
+          case 'pause': await invoke('backup_pause', { path: j.path, paused: j.state !== 'paused' }); toast(j.state === 'paused' ? `Backing up ${j.name} again` : `${j.name} paused`); break;
+          case 'ex': bkOpenEx = bkOpenEx === j.path ? null : j.path; break;
+          case 'excancel': bkOpenEx = null; break;
+          case 'verify': {
+            b.disabled = true; b.innerHTML = '<span class="spinner sm"></span>Verifying…'; bkBusy = true;
+            let v; try { v = await invoke('backup_verify', { path: j.path }); } finally { bkBusy = false; }
+            toast(v.mismatched.length ? `${v.mismatched.length} of ${v.checked} files differed; they are backed up again` : `${fmtNum(v.checked)} files compared with Drime: all identical`);
+            break;
+          }
+          case 'restore': await rsLoadBackups(j.remote_id); $('#rs-load').click(); document.getElementById('rs').scrollIntoView({ behavior: 'smooth' }); return;
+          case 'exsave': {
+            const lines = card.querySelector('textarea').value.split('\n');
+            await invoke('backup_set_exclusions', { path: j.path, exclusions: lines }); bkOpenEx = null; toast('Exclusions saved; they apply from the next run'); break;
+          }
+          case 'rm':
+            if (!confirmBox(`Stop backing up ${j.name}? The copy already on Drime stays under Backups; delete it there if you don't need it.`)) return;
+            await invoke('backup_remove', { path: j.path }); toast(`${j.name} is no longer backed up`); break;
+        }
+      } catch (e) { toast(String(e)); }
+      loadBackups();
+    }));
+  });
+}
+// ---- restore
+let rsItems = [], rsSel = new Set(), rsBackups = [], rsTarget = null, rsTimer = null;
+async function rsLoadBackups(preselect) {
+  try { rsBackups = await invoke('backup_remote_list'); } catch (e) { $('#rs-backup').innerHTML = `<option value="">${esc(String(e))}</option>`; return; }
+  if (!rsBackups.length) { $('#rs-backup').innerHTML = '<option value="">No backups on Drime yet</option>'; $('#rs-load').disabled = true; return; }
+  $('#rs-load').disabled = false;
+  $('#rs-backup').innerHTML = rsBackups.map((b) => `<option value="${b.id}">${nm(b.name)} · ${esc(b.device)}${b.this_pc ? ' (this PC)' : ''} · ${plural(b.files, 'file')}, ${fmtBytes(b.bytes)}</option>`).join('');
+  if (preselect) $('#rs-backup').value = String(preselect);
+}
+function rsFolders() {
+  const f = new Map();
+  for (const it of rsItems) { const parts = it.rel.split('/'); for (let i = 1; i < parts.length; i++) { const k = parts.slice(0, i).join('/'); f.set(k, (f.get(k) || 0) + 1); } }
+  return f;
+}
+function rsRender() {
+  const q = $('#rs-filter').value.trim().toLowerCase();
+  const shown = rsItems.filter((it) => !q || it.rel.toLowerCase().includes(q));
+  const rows = shown.slice(0, 1500).map((it) => {
+    const depth = it.rel.split('/').length - 1;
+    const dir = it.rel.includes('/') ? it.rel.slice(0, it.rel.lastIndexOf('/')) : '';
+    return `<label class="node" style="padding-left:${6}px"><input type="checkbox" data-rel="${esc(it.rel)}" ${rsSel.has(it.rel) ? 'checked' : ''}>
+      <span class="ficon" style="color:var(--ink-3)">${icon('file', 'sm')}</span>
+      <span class="grow ellipsis"><span style="font-weight:550">${nm(it.rel.split('/').pop())}</span>${dir ? ` <span class="small faint">${nm(dir)}</span>` : ''}</span>
+      <span class="small muted" style="width:80px;text-align:right">${fmtBytes(it.size)}</span>
+      <span class="small muted" style="width:90px;text-align:right">${it.modified ? new Date(it.modified).toLocaleDateString() : ''}</span></label>`;
+  });
+  $('#rs-tree').innerHTML = rows.join('') + (shown.length > 1500 ? `<div class="small muted" style="padding:8px">${fmtNum(shown.length - 1500)} more; use the filter</div>` : '') || '<div class="small muted" style="padding:8px">No files match.</div>';
+  $('#rs-tree').querySelectorAll('input').forEach((c) => (c.onchange = () => { c.checked ? rsSel.add(c.dataset.rel) : rsSel.delete(c.dataset.rel); rsCount(); }));
+  rsCount();
+}
+function rsCount() {
+  const bytes = rsItems.filter((i) => rsSel.has(i.rel)).reduce((a, i) => a + i.size, 0);
+  $('#rs-sel').textContent = rsSel.size ? `${plural(rsSel.size, 'file')} selected · ${fmtBytes(bytes)}` : 'Nothing selected';
+  $('#rs-go').disabled = !rsSel.size || !$('#rs-where').value;
+}
+function rsWhereOptions() {
+  const b = rsBackups.find((x) => String(x.id) === $('#rs-backup').value);
+  const opts = [];
+  if (b && b.this_pc && b.local_path) opts.push([b.local_path, `Original folder (${b.local_path.split('\\').pop()})`]);
+  if (rsTarget) opts.push([rsTarget, rsTarget]);
+  opts.push(['__pick', 'Choose a folder…']);
+  $('#rs-where').innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+  if (rsTarget) $('#rs-where').value = rsTarget;
+}
+$('#rs-where').onchange = async () => {
+  if ($('#rs-where').value === '__pick') { const p = await invoke('backup_pick_target'); if (p) rsTarget = p; rsWhereOptions(); }
+  rsCount();
+};
+$('#rs-load').onclick = async () => {
+  const id = +$('#rs-backup').value; if (!id) return;
+  $('#rs-body').hidden = false; $('#rs-tree').innerHTML = '<div class="node"><span class="spinner sm"></span><span class="muted">Loading files…</span></div>';
+  try { rsItems = await invoke('backup_inventory', { backup: id }); } catch (e) { $('#rs-tree').innerHTML = `<div class="small" style="color:var(--err);padding:8px">${esc(String(e))}</div>`; return; }
+  rsSel = new Set(); $('#rs-all').checked = false; rsWhereOptions(); rsRender();
+};
+$('#rs-filter').oninput = () => rsRender();
+$('#rs-all').onchange = (e) => {
+  const q = $('#rs-filter').value.trim().toLowerCase();
+  for (const it of rsItems) if (!q || it.rel.toLowerCase().includes(q)) e.target.checked ? rsSel.add(it.rel) : rsSel.delete(it.rel);
+  rsRender();
+};
+function rsProgress(s) {
+  const el = $('#rs-prog');
+  if (!s.running && !s.done_files && !s.error) { el.hidden = true; return; }
+  el.hidden = false;
+  const pct = s.total_bytes ? Math.min(100, (s.done_bytes / s.total_bytes) * 100) : (s.total_files ? (s.done_files / s.total_files) * 100 : 0);
+  const extra = [s.skipped ? `${fmtNum(s.skipped)} already there` : '', s.kept_both ? `${fmtNum(s.kept_both)} kept next to yours` : '', s.failed ? `<b style="color:var(--err)">${fmtNum(s.failed)} failed</b>` : ''].filter(Boolean).join(' · ');
+  el.innerHTML = `<div class="row" style="padding:0;gap:10px"><b class="grow">${s.running ? 'Restoring…' : 'Restore finished'}</b>
+      <span class="small muted">${fmtNum(s.done_files)} of ${plural(s.total_files, 'file')} · ${fmtBytes(s.done_bytes)} of ${fmtBytes(s.total_bytes)}</span>
+      ${s.running ? '' : `<button class="btn" id="rs-open">${icon('folder', 'sm')}Open</button>`}</div>
+    <div style="height:6px;border-radius:6px;background:var(--line);overflow:hidden;margin:8px 0"><i style="display:block;height:100%;width:${pct}%;background:var(--accent);transition:width .4s"></i></div>
+    <div class="small muted ellipsis">${s.running ? esc(s.current) : extra || 'All files restored.'}</div>
+    ${s.error && !s.running ? `<div class="small" style="color:var(--err);margin-top:4px">${esc(s.error)}</div>` : ''}`;
+  const o = document.getElementById('rs-open'); if (o) o.onclick = () => invoke('backup_open', { path: s.target });
+}
+async function rsPoll() {
+  const s = await invoke('backup_restore_status');
+  rsProgress(s);
+  if (!s.running) { clearInterval(rsTimer); rsTimer = null; $('#rs-go').disabled = !rsSel.size; }
+}
+$('#rs-go').onclick = async () => {
+  const target = $('#rs-where').value; if (!target || target === '__pick') return;
+  try {
+    await invoke('backup_restore', { backup: +$('#rs-backup').value, only: [...rsSel], target });
+    $('#rs-go').disabled = true; toast(`Restoring ${plural(rsSel.size, 'file')}`);
+    clearInterval(rsTimer); rsTimer = setInterval(rsPoll, 700); rsPoll();
+  } catch (e) { toast(String(e)); }
+};
+
+$('#bk-add').onclick = async () => {
+  try { const n = await invoke('backup_add', { encrypted: $('#bk-enc').checked }); if (n) { toast(`Backing up ${n}${$('#bk-enc').checked ? ' (encrypted)' : ''}`); loadBackups(); loadPresets(); } } catch (e) { toast(String(e)); }
+};
+$('#bk-now').onclick = async () => { await invoke('backup_run_now'); toast('Backup started'); setTimeout(loadBackups, 800); };
+$('#bk-int').onchange = async (e) => { try { await invoke('backup_set_interval', { minutes: +e.target.value }); toast('Schedule saved'); } catch (err) { toast(String(err)); } };
+
+function storageFill() {
+  const st = state?.stats || {};
+  const total = st.total_bytes || 0, local = st.local_bytes || 0, used = st.account_used || 0, plan = st.account_total || 0;
+  $('#st-text').textContent = total ? `${fmtBytes(local)} stored here of ${fmtBytes(total)} synced` : 'Calculating…';
+  $('#st-bar').style.width = total ? `${Math.min(100, (local / total) * 100)}%` : '0';
+  $('#st-note').textContent = plan ? `Your Drime account uses ${fmtBytes(used)} of ${fmtBytes(plan)} (backups included). Online-only files take no space here.` : 'Online-only files take no space here.';
+}
+
+const TYPE_COLORS = { Images: '#8b5cf6', Videos: '#ef4444', Audio: '#f59e0b', Documents: '#2f7de1', 'Archives & images': '#64748b', Programs: '#0ea5a4', Code: '#0f766e', '3D & CAD': '#d97706', Other: '#94a3b8', 'Not synced (backups etc.)': '#475569' };
+function bars(rows, total, colorOf) {
+  return rows.map((r) => `<div class="row" style="padding:7px 16px;gap:12px">
+      <span style="width:10px;height:10px;border-radius:3px;background:${colorOf(r)};flex:none"></span>
+      <span class="grow ellipsis small" style="font-weight:550">${r.raw ? nm(r.name) : esc(r.name)}</span>
+      <span class="small muted" style="width:80px;text-align:right">${r.files != null ? plural(r.files, 'file') : ''}</span>
+      <span style="width:180px;height:8px;border-radius:8px;background:var(--line);overflow:hidden;flex:none"><i style="display:block;height:100%;width:${total ? Math.max(1, (r.bytes / total) * 100) : 0}%;background:${colorOf(r)}"></i></span>
+      <b class="small" style="width:70px;text-align:right">${fmtBytes(r.bytes)}</b></div>`).join('');
+}
+async function loadBreakdown() {
+  let b;
+  try { b = await invoke('storage_breakdown'); } catch (e) { $('#bd').innerHTML = `<div class="row small muted">${esc(e)}</div>`; return; }
+  const used = b.account_used || b.synced_bytes, plan = b.account_total;
+  const types = [...b.types];
+  if (b.not_synced_bytes > 0) types.push({ name: 'Not synced (backups etc.)', bytes: b.not_synced_bytes, files: null });
+  const head = plan ? `<div class="row" style="padding:14px 16px 6px"><b class="grow">${fmtBytes(used)} of ${fmtBytes(plan)} used</b><span class="small muted">${fmtBytes(plan - used)} free</span></div>
+    <div style="margin:0 16px 10px;height:12px;border-radius:12px;background:var(--line);overflow:hidden;display:flex">${types.map((t) => `<i title="${esc(t.name)}" style="display:block;height:100%;width:${(t.bytes / plan) * 100}%;background:${TYPE_COLORS[t.name] || '#94a3b8'}"></i>`).join('')}</div>` : '';
+  const largest = b.largest.slice(0, 8).map((l) => ({ name: l.path, bytes: l.bytes, files: null }));
+  $('#bd').innerHTML = head +
+    `<div class="small muted" style="padding:10px 16px 2px;font-weight:650;text-transform:uppercase;letter-spacing:.05em">By type</div>` + bars(types, used, (r) => TYPE_COLORS[r.name] || '#94a3b8') +
+    `<div class="small muted" style="padding:14px 16px 2px;font-weight:650;text-transform:uppercase;letter-spacing:.05em">By folder</div>` + bars(b.folders.slice(0, 10).map((f) => ({ ...f, raw: true })), b.synced_bytes, () => 'var(--accent)') +
+    `<div class="small muted" style="padding:14px 16px 2px;font-weight:650;text-transform:uppercase;letter-spacing:.05em">Largest files</div>` + bars(largest, b.synced_bytes, () => 'var(--info)') + '<div style="height:8px"></div>';
+}
+
+// ---- team workspaces
+async function loadWorkspaces() {
+  let ws;
+  try { ws = await invoke('list_workspaces'); } catch (e) { $('#ws').innerHTML = `<div class="row small muted">${esc(String(e))}</div>`; return; }
+  if (!ws.length) { $('#ws').innerHTML = '<div class="row small muted">You are not in any team workspace.</div>'; return; }
+  const on = (id) => (cfg.workspaces || []).some((w) => w.id === id && w.enabled);
+  $('#ws').innerHTML = ws.map((w, i) => `<div class="row"><div class="ricon">${icon('user')}</div>
+      <div class="label grow"><b>${nm(w.name)}</b><span class="ellipsis" style="display:block">${nm(w.path)}</span></div>
+      <label class="switch" title="Sync to this PC"><input type="checkbox" data-i="${i}" ${on(w.id) ? 'checked' : ''} aria-label="Sync ${esc(w.name)} to this PC"><span></span></label></div>`).join('');
+  $('#ws').querySelectorAll('input').forEach((c) => (c.onchange = () => {
+    const w = ws[+c.dataset.i];
+    const list = (cfg.workspaces || []).filter((x) => x.id !== w.id);
+    list.push({ id: w.id, name: w.name, enabled: c.checked });
+    cfg.workspaces = list;
+    touch();
+  }));
+}
+
+// ---- updates
+function updShow(u) {
+  $('#upd-repo').value = u.repo || '';
+  $('#upd-text').innerHTML = !u.repo ? 'Set a GitHub repository to get told about new versions. Nothing is downloaded on its own.'
+    : u.latest ? `Version <b>${esc(u.latest)}</b> is available (you have ${esc(u.current)}). <a href="#" id="upd-get">Open the release page</a>` : `You have the latest version (${esc(u.current)}).`;
+  const g = document.getElementById('upd-get'); if (g) g.onclick = (e) => { e.preventDefault(); invoke('open_release', { url: u.url }); };
+  if (u.install_dir) $('#inst-text').textContent = u.installed ? `Installed in ${u.install_dir}. Remove it under Windows Settings › Apps.` : `Running from a build folder. Install it for this user with: ${u.exe} --install`;
+}
+async function loadUpdate() { updShow(await invoke('update_info')); }
+$('#upd-check').onclick = async () => {
+  $('#upd-check').disabled = true;
+  try { const u = await invoke('check_updates', { notifyUser: false }); updShow({ ...(await invoke('update_info')), ...u }); if (!u.repo) toast('Set a repository first'); }
+  catch (e) { toast(String(e)); }
+  $('#upd-check').disabled = false;
+};
+$('#upd-save').onclick = async () => { try { await invoke('set_update_repo', { repo: $('#upd-repo').value }); toast('Saved'); loadUpdate(); } catch (e) { toast(String(e)); } };
+
+// ---- activity history
+const H_LABEL = { upload: 'Uploaded', download: 'Downloaded', delete: 'Deleted', rename: 'Renamed', move: 'Moved', new_folder: 'New folder', remote_new: 'New on Drime', remote_change: 'Changed on Drime', remote_delete: 'Deleted on Drime', remote_move: 'Moved on Drime', free: 'Freed up', pin: 'Kept on this PC', backup: 'Backed up', restore: 'Restored', verify: 'Verified' };
+let hOff = 0, hTimer = null;
+async function loadHistory(off) {
+  hOff = Math.max(0, off);
+  const r = await invoke('history', { query: $('#h-q').value, kind: $('#h-kind').value, offset: hOff });
+  $('#h-page').textContent = r.total ? `${fmtNum(hOff + 1)}–${fmtNum(Math.min(hOff + 100, r.total))} of ${fmtNum(r.total)}` : '';
+  $('#h-prev').disabled = hOff === 0; $('#h-next').disabled = hOff + 100 >= r.total;
+  if (!r.items.length) { $('#h-list').innerHTML = '<div class="row small muted">Nothing here yet.</div>'; return; }
+  $('#h-list').innerHTML = r.items.map((h) => `<div class="row" style="padding:8px 16px;gap:12px">
+      <span class="small" style="width:120px;flex:none;color:${h.error ? 'var(--err)' : 'var(--ink-2)'};font-weight:600">${esc(H_LABEL[h.kind] || h.kind)}</span>
+      <div class="grow" style="min-width:0"><div class="ellipsis small" style="font-weight:550">${nm(h.path.replace(/\\/g, ' › '))}</div>
+        ${h.error ? `<div class="small ellipsis" style="color:var(--err)">${esc(h.error)}</div>` : ''}</div>
+      <span class="small muted" style="width:70px;text-align:right">${h.bytes ? fmtBytes(h.bytes) : ''}</span>
+      <span class="small muted" style="width:120px;text-align:right">${new Date(h.ts).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</span></div>`).join('');
+}
+$('#h-q').oninput = () => { clearTimeout(hTimer); hTimer = setTimeout(() => loadHistory(0), 250); };
+$('#h-kind').onchange = () => loadHistory(0);
+$('#h-prev').onclick = () => loadHistory(hOff - 100);
+$('#h-next').onclick = () => loadHistory(hOff + 100);
+
+// ---- clean up
+async function loadCleanup() {
+  let r;
+  try { r = await invoke('cleanup_report'); } catch (e) { $('#cu').innerHTML = `<div class="row small muted">${esc(String(e))}</div>`; return; }
+  const sel = new Map();
+  const when = (s) => { const d = new Date(String(s || '').replace(' ', 'T') + (String(s || '').endsWith('Z') ? '' : 'Z')); return isNaN(d) ? '' : d.toLocaleDateString(); };
+  const row = (it, size) => `<label class="node" style="padding:0 16px;height:34px"><input type="checkbox" data-id="${it.id}" data-v="${it.vault ? 1 : 0}" data-size="${size}">
+      <span class="grow ellipsis small">${nm(it.rel.replace(/\\/g, ' › '))}</span><span class="small muted" style="width:90px;text-align:right">${when(it.updated)}</span></label>`;
+  const dupHtml = r.duplicates.length ? r.duplicates.map((g) => `<div class="small muted" style="padding:10px 16px 2px;font-weight:600">${g.items.length} copies · ${fmtBytes(g.size)} each · ${fmtBytes(g.wasted)} extra</div>` + g.items.map((it) => row(it, g.size)).join('')).join('')
+    : '<div class="row small muted">No likely duplicates.</div>';
+  const oldHtml = r.old.length ? r.old.map((it) => row(it, it.size).replace('<span class="grow ellipsis small">', `<span class="small" style="width:80px;font-weight:600">${fmtBytes(it.size)}</span><span class="grow ellipsis small">`)).join('')
+    : '<div class="row small muted">No large files older than a year.</div>';
+  $('#cu').innerHTML = `<div class="row" style="padding:12px 16px 4px"><b class="grow">Possible duplicates</b><span class="small muted">${fmtBytes(r.duplicate_bytes)} could be freed</span></div>
+    <div style="max-height:260px;overflow-y:auto">${dupHtml}</div>
+    <div class="row" style="padding:14px 16px 4px;border-top:1px solid var(--line-2)"><b class="grow">Large and unchanged for a year</b></div>
+    <div style="max-height:220px;overflow-y:auto">${oldHtml}</div>
+    <div class="row" style="border-top:1px solid var(--line-2)"><span class="grow small muted" id="cu-sel">Nothing selected</span><button class="btn danger" id="cu-trash" disabled>${icon('trash', 'sm')}Move to trash</button></div>`;
+  $('#cu').querySelectorAll('input[type=checkbox]').forEach((c) => (c.onchange = () => {
+    const k = `${c.dataset.v}:${c.dataset.id}`;
+    c.checked ? sel.set(k, +c.dataset.size) : sel.delete(k);
+    const bytes = [...sel.values()].reduce((a, b) => a + b, 0);
+    $('#cu-sel').textContent = sel.size ? `${plural(sel.size, 'file')} · ${fmtBytes(bytes)}` : 'Nothing selected';
+    $('#cu-trash').disabled = !sel.size;
+  }));
+  $('#cu-trash').onclick = async () => {
+    if (!confirmBox(`Move ${plural(sel.size, 'file')} to the Drime trash? You can restore them from the trash.`)) return;
+    const drive = [], vault = [];
+    for (const k of sel.keys()) { const [v, id] = k.split(':'); (v === '1' ? vault : drive).push(+id); }
+    try { await invoke('trash_entries', { drive, vault }); toast(`Moved ${plural(sel.size, 'file')} to the trash`); setTimeout(loadCleanup, 4000); } catch (e) { toast(String(e)); }
+  };
+}
+
+// ---- trash
+let tPage = 1, tItems = [], tLast = 1;
+const tSel = new Set();
+function tUpdate() {
+  $('#t-restore').disabled = $('#t-delete').disabled = !tSel.size;
+  $('#t-count').textContent = tSel.size ? `${tSel.size} selected` : '';
+}
+async function loadTrash(page) {
+  tSel.clear(); tUpdate(); $('#t-all').checked = false;
+  let r;
+  const vault = $('#t-area').value === 'vault';
+  $('#t-delete').hidden = $('#t-empty').hidden = vault;
+  try { r = await invoke(vault ? 'vault_trash_list' : 'trash_list', { page }); } catch (e) { $('#t-list').innerHTML = `<div class="row small" style="color:var(--err)">${esc(e)}</div>`; return; }
+  tPage = r.page; tLast = r.last_page; tItems = r.items;
+  $('#t-page').textContent = `Page ${tPage} of ${tLast} · ${plural(r.total, 'item')}`;
+  $('#t-prev').disabled = tPage <= 1; $('#t-next').disabled = tPage >= tLast;
+  if (!tItems.length) { $('#t-list').innerHTML = '<div class="row small muted">Your trash is empty.</div>'; return; }
+  const when = (s) => { const d = new Date(String(s).replace(' ', 'T') + (String(s).endsWith('Z') ? '' : 'Z')); return isNaN(d) ? '' : d.toLocaleDateString(); };
+  $('#t-list').innerHTML = tItems.map((t, i) => `<div class="row" style="padding:9px 16px">
+      <input type="checkbox" data-i="${i}" style="accent-color:var(--accent);width:16px;height:16px;margin:0" aria-label="Select ${esc(t.name)}">
+      <span style="color:var(--ink-3)">${icon(t.type === 'folder' ? 'folder' : 'file', 'sm')}</span>
+      <span class="grow ellipsis" style="font-weight:550">${nm(t.name)}</span>
+      <span class="small muted" style="width:80px;text-align:right">${t.type === 'folder' ? '' : fmtBytes(+t.size || 0)}</span>
+      <span class="small muted" style="width:100px;text-align:right">${when(t.deleted_at)}</span></div>`).join('');
+  $('#t-list').querySelectorAll('input').forEach((c) => (c.onchange = () => { const id = tItems[+c.dataset.i].id; c.checked ? tSel.add(id) : tSel.delete(id); tUpdate(); }));
+}
+function confirmBox(text) { return window.confirm(text); }
+$('#t-all').onchange = (e) => { $('#t-list').querySelectorAll('input').forEach((c) => { c.checked = e.target.checked; c.onchange(); }); };
+$('#t-prev').onclick = () => loadTrash(tPage - 1);
+$('#t-next').onclick = () => loadTrash(tPage + 1);
+$('#t-area').onchange = () => loadTrash(1);
+$('#t-restore').onclick = async () => { try { await invoke($('#t-area').value === 'vault' ? 'vault_trash_restore' : 'trash_restore', { ids: [...tSel] }); toast(`Restored ${plural(tSel.size, 'item')}`); loadTrash(tPage); } catch (e) { toast(String(e)); } };
+$('#t-delete').onclick = async () => {
+  if (!confirmBox(`Delete ${plural(tSel.size, 'item')} forever? This cannot be undone.`)) return;
+  try { await invoke('trash_delete', { ids: [...tSel] }); toast('Deleted forever'); loadTrash(tPage); } catch (e) { toast(String(e)); }
+};
+$('#t-empty').onclick = async () => {
+  const r = await invoke('trash_list', { page: 1 });
+  if (!r.total) return toast('Your trash is already empty');
+  if (!confirmBox(`Empty the trash? ${plural(r.total, 'item')} will be deleted forever. This cannot be undone.`)) return;
+  try {
+    let n = 0;
+    for (;;) { const p = await invoke('trash_list', { page: 1 }); if (!p.items.length) break; await invoke('trash_delete', { ids: p.items.map((x) => x.id) }); n += p.items.length; if (n > 100000) break; }
+    toast(`Trash emptied (${plural(n, 'item')})`); loadTrash(1);
+  } catch (e) { toast(String(e)); }
+};
+
+async function loadKeep() {
+  let rows;
+  try { rows = await invoke('list_keep_folders'); } catch (e) { $('#keep').innerHTML = `<div class="row small" style="color:var(--err)">${esc(e)}</div>`; return; }
+  if (!rows.length) { $('#keep').innerHTML = '<div class="row small muted">No folders yet.</div>'; return; }
+  $('#keep').innerHTML = rows.map((r, i) => `<div class="row" style="padding:10px 16px">
+      <span style="width:${r.depth * 22}px;flex:none"></span>
+      <span style="color:var(--accent)">${icon(r.area === 'Vault' ? (r.depth ? 'folder' : 'lock') : 'folder', 'sm')}</span>
+      <span class="grow ellipsis" style="font-weight:${r.depth ? 500 : 650}">${nm(r.depth ? r.name : r.area)}</span>
+      <span class="small muted" style="width:90px;text-align:right">${fmtBytes(r.local_bytes)}</span>
+      <select class="input" data-i="${i}" style="width:170px;height:34px" aria-label="Keep ${esc(r.name)}">
+        <option value="0" ${r.pinned ? '' : 'selected'}>On demand</option>
+        <option value="1" ${r.pinned ? 'selected' : ''}>Always on this PC</option></select>
+    </div>`).join('');
+  $('#keep').querySelectorAll('select').forEach((sel) => (sel.onchange = async () => {
+    const r = rows[+sel.dataset.i];
+    try { await invoke('set_keep', { rel: r.rel, keep: sel.value === '1' }); toast(sel.value === '1' ? `Downloading ${r.depth ? r.name : r.area}…` : `${r.depth ? r.name : r.area} is on demand`); }
+    catch (e) { toast(String(e)); }
+  }));
+}
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => show(b.dataset.s));
+
+const dirty = () => JSON.stringify(cfg) !== JSON.stringify(orig);
+const touch = () => $('#savebar').classList.toggle('show', dirty());
+
+function fill() {
+  const a = state.account || {};
+  $('#acc-name').textContent = a.name || a.email || '—';
+  $('#acc-email').textContent = a.name && a.name !== a.email ? a.email : 'Drime account';
+  $('#acc-id').textContent = a.id ? `User ${a.id}` : '';
+  $('#avatar').textContent = (a.name || a.email || '?').trim()[0]?.toUpperCase() || '?';
+  $('#root').textContent = cfg.root;
+  $('#c-drive').checked = cfg.sync_drive;
+  $('#c-vault').checked = cfg.sync_vault;
+  $('#c-start').checked = cfg.start_with_windows;
+  $('#c-notify').checked = cfg.notifications !== false;
+  $('#c-scheck').checked = !!cfg.storage_check; $('#i-scheck').innerHTML = icon('shield');
+  $('#n-delfiles').value = cfg.confirm_delete_files; $('#n-delmb').value = cfg.confirm_delete_mb;
+  $('#i-bigdel').innerHTML = icon('shield');
+  $('#s-lang').value = cfg.language || 'auto';
+  setLanguage(cfg.language || 'auto');
+  $('#s-up').value = String(cfg.up_limit_mbit || 0); $('#s-down').value = String(cfg.down_limit_mbit || 0);
+  $('#c-day').checked = !!cfg.limit_daytime_only; $('#c-metered').checked = !!cfg.pause_on_metered; $('#c-battery').checked = !!cfg.pause_on_battery;
+  $('#r-rate').value = cfg.rate; $('#rate-v').textContent = fmtNum(cfg.rate);
+  $('#s-interval').value = String(cfg.interval);
+  $('#ver').textContent = 'v' + state.version;
+  $('#kv').innerHTML = [['Sync folder', esc(cfg.root)], ['Files', fmtNum(state.stats?.files)], ['Folders', fmtNum(state.stats?.folders)], ['Vault files', fmtNum(state.stats?.vault_files)], ['Status', esc(state.status?.state || '')]]
+    .map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  vaultFill();
+}
+
+function vaultFill() {
+  const v = state.vault || {};
+  if (!v.exists) { $('#vault-body').innerHTML = `<div class="card"><div class="row"><div class="ricon">${icon('lock')}</div><div class="label grow"><b>No Vault</b><span>This account has no Vault yet. Create one on drime.cloud.</span></div></div></div>`; return; }
+  if (v.unlocked) {
+    $('#vault-body').innerHTML = `<div class="card"><div class="row"><div class="ricon" style="background:var(--brand);color:#fff">${icon('unlock')}</div>
+      <div class="label grow"><b>Unlocked</b><span>Vault ${v.id} · ${fmtNum(state.stats?.vault_files)} files available on demand</span></div>
+      <button class="btn" id="v-open">${icon('folder', 'sm')}Open</button><button class="btn danger" id="v-lock">${icon('lock', 'sm')}Lock</button></div></div>`;
+    $('#v-open').onclick = () => invoke('open_folder', { sub: 'Vault' });
+    $('#v-lock').onclick = async () => { await invoke('lock_vault'); toast('Vault locked'); };
+    return;
+  }
+  $('#vault-body').innerHTML = `<div class="card"><div class="row" style="align-items:flex-start"><div class="ricon">${icon('lock')}</div>
+    <form class="grow" id="vf"><b>Locked</b><div class="small muted" style="margin-bottom:10px">Enter your Vault Pass to make the Vault available in the <i>Vault</i> folder.</div>
+      <div class="row" style="padding:0;gap:8px"><input class="input grow" type="password" id="vp" placeholder="Vault Pass" autocomplete="off"><button class="btn primary" id="vb">Unlock</button></div>
+      <div class="small" id="ve" style="color:var(--err);margin-top:8px"></div></form></div></div>`;
+  $('#vf').onsubmit = async (e) => {
+    e.preventDefault();
+    if (!$('#vp').value) return;
+    $('#vb').innerHTML = '<span class="spinner sm" style="border-top-color:#fff"></span>'; $('#vb').disabled = true;
+    try { await invoke('unlock_vault', { password: $('#vp').value }); toast('Vault unlocked'); }
+    catch (err) { $('#ve').textContent = String(err); $('#vb').textContent = 'Unlock'; $('#vb').disabled = false; }
+  };
+}
+
+// selective sync tree (Drive)
+const excludedSet = () => new Set((cfg.excluded || []).map((p) => p.toLowerCase()));
+function isExcluded(path) {
+  const p = path.toLowerCase();
+  return [...excludedSet()].some((e) => p === e || p.startsWith(e + '/'));
+}
+async function nodeHtml(parentId, parentPath, el) {
+  let items;
+  try { items = await invoke('list_drive_folders', { parentId, parentPath }); }
+  catch (e) { el.innerHTML = `<div class="small" style="color:var(--err);padding:8px">${esc(e)}</div>`; return; }
+  if (!items.length && parentId === null) { el.innerHTML = '<div class="small muted" style="padding:10px">Your Drive has no folders yet.</div>'; return; }
+  el.innerHTML = items.map((f) => {
+    const path = parentPath ? `${parentPath}/${f.name}` : f.name;
+    const locked = f.protected;
+    return `<div class="node ${locked ? 'locked' : ''}" data-id="${f.id}" data-path="${esc(path)}">
+      <button class="tw" title="Expand">${icon('chevron')}</button>
+      <input type="checkbox" ${locked || isExcluded(path) ? '' : 'checked'} ${locked ? 'disabled' : ''}>
+      <span class="ficon">${icon(locked ? 'shield' : 'folder', 'sm')}</span>
+      <span class="grow ellipsis">${nm(f.name)}</span>
+      ${locked ? '<span class="pill warn">Protected · never synced</span>' : ''}
+    </div><div class="kids" hidden></div>`;
+  }).join('');
+  el.querySelectorAll(':scope > .node').forEach((n) => {
+    const kids = n.nextElementSibling;
+    n.querySelector('.tw').onclick = async (e) => {
+      const b = e.currentTarget;
+      b.classList.toggle('open');
+      kids.hidden = !b.classList.contains('open');
+      if (!kids.hidden && !kids.dataset.loaded) { kids.dataset.loaded = 1; kids.innerHTML = '<div class="node"><span class="spinner sm"></span></div>'; await nodeHtml(+n.dataset.id, n.dataset.path, kids); }
+    };
+    const cb = n.querySelector('input');
+    cb.onchange = () => {
+      const p = n.dataset.path;
+      let ex = (cfg.excluded || []).filter((x) => x.toLowerCase() !== p.toLowerCase() && !x.toLowerCase().startsWith(p.toLowerCase() + '/'));
+      if (!cb.checked) ex.push(p);
+      cfg.excluded = ex;
+      kids.querySelectorAll('input:not([disabled])').forEach((c) => (c.checked = cb.checked));
+      touch();
+    };
+  });
+}
+let treeLoaded = false;
+async function loadTree() { if (treeLoaded) return; treeLoaded = true; loadProtected(); loadCheck(); await nodeHtml(null, '', $('#tree')); }
+// protected folders are saved at once, not with the other settings
+async function loadProtected(list) {
+  try { list = list || await invoke('protected_list'); }
+  catch (e) { $('#prot').innerHTML = `<div class="row small" style="color:var(--err)">${esc(String(e))}</div>`; return; }
+  $('#prot').innerHTML = (list.length ? list.map((p, i) => `<div class="row"><div class="ricon">${icon('shield')}</div><b class="grow ellipsis">${nm(p)}</b><button class="btn ghost" data-i="${i}">Remove</button></div>`).join('') : '<div class="row small muted">No protected folders.</div>') +
+    '<div class="row" style="gap:8px"><input class="input grow" id="prot-path" placeholder="Drive folder, for example Photos/Archive" autocomplete="off"><button class="btn" id="prot-add">Protect</button></div>';
+  const run = async (cmd, path) => {
+    try { const l = await invoke(cmd, { path }); cfg.protected = l; orig.protected = l; treeLoaded = false; toast('Saved'); loadTree(); }
+    catch (e) { toast(String(e)); }
+  };
+  $('#prot').querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => {
+    const p = list[+b.dataset.i];
+    if (confirmBox('Stop protecting this folder? OpenDrime will sync it, and deleting it on this PC will delete it on Drime.')) run('protected_remove', p);
+  }));
+  $('#prot-add').onclick = () => { const p = $('#prot-path').value.trim(); if (p) run('protected_add', p); };
+}
+
+$('#c-drive').onchange = (e) => { cfg.sync_drive = e.target.checked; touch(); };
+$('#c-vault').onchange = (e) => { cfg.sync_vault = e.target.checked; touch(); };
+$('#c-start').onchange = (e) => { cfg.start_with_windows = e.target.checked; touch(); };
+$('#c-scheck').onchange = (e) => { cfg.storage_check = e.target.checked; touch(); };
+async function loadCheck() {
+  let r; try { r = await invoke('storage_check_state'); } catch (e) { $('#sc-text').textContent = String(e); return; }
+  if (!r) { $('#sc-text').textContent = 'Unlock the Vault first.'; return; }
+  $('#sc-text').textContent = `${fmtNum(r.ok)} readable · ${fmtNum(r.bad)} unreadable · ${fmtNum(r.open)} not checked yet`;
+  $('#sc-text').title = r.names.join('\n');
+}
+const num = (e) => Math.max(0, Math.floor(+e.target.value || 0));
+$('#n-delfiles').onchange = (e) => { cfg.confirm_delete_files = num(e); touch(); };
+$('#n-delmb').onchange = (e) => { cfg.confirm_delete_mb = num(e); touch(); };
+$('#c-notify').onchange = (e) => { cfg.notifications = e.target.checked; touch(); };
+$('#s-lang').onchange = async (e) => {
+  const v = e.target.value;
+  setLanguage(v);
+  try { await invoke('set_language', { lang: v }); } catch (err) { toast(String(err)); }
+  cfg.language = v; orig.language = v;
+  location.reload();
+};
+$('#s-up').onchange = (e) => { cfg.up_limit_mbit = +e.target.value; touch(); };
+$('#s-down').onchange = (e) => { cfg.down_limit_mbit = +e.target.value; touch(); };
+$('#c-day').onchange = (e) => { cfg.limit_daytime_only = e.target.checked; touch(); };
+$('#c-metered').onchange = (e) => { cfg.pause_on_metered = e.target.checked; touch(); };
+$('#c-battery').onchange = (e) => { cfg.pause_on_battery = e.target.checked; touch(); };
+$('#r-rate').oninput = (e) => { cfg.rate = +e.target.value; $('#rate-v').textContent = fmtNum(cfg.rate); touch(); };
+$('#s-interval').onchange = (e) => { cfg.interval = +e.target.value; touch(); };
+$('#b-openroot').onclick = () => invoke('open_folder', { sub: null });
+$('#b-web').onclick = () => invoke('open_web');
+$('#b-change').onclick = async () => {
+  const p = await invoke('pick_folder');
+  if (p) { cfg.root = p; $('#root').textContent = p; touch(); }
+};
+$('#b-revert').onclick = () => { cfg = structuredClone(orig); fill(); treeLoaded = false; if ($('#s-sync').classList.contains('on')) loadTree(); touch(); };
+$('#b-save').onclick = async () => {
+  $('#b-save').disabled = true;
+  try { await invoke('save_config', { config: cfg }); orig = structuredClone(cfg); touch(); toast('Saved. Syncing with the new settings.'); }
+  catch (e) { toast(String(e)); }
+  $('#b-save').disabled = false;
+};
+$('#b-signout').onclick = async () => { await invoke('sign_out'); };
+$('#b-reauth').onclick = async () => {
+  $('#b-reauth').disabled = true; toast('Finish signing in in your browser');
+  try { await invoke('reauth'); toast('Signed in again'); } catch (e) { toast(String(e)); }
+  $('#b-reauth').disabled = false;
+};
+$('#b-free').onclick = async () => {
+  $('#b-free').disabled = true;
+  const r = await invoke('free_up', { rel: null });
+  toast(r.files ? `Freed ${fmtBytes(r.bytes)} (${plural(r.files, 'file')})` : 'Nothing to free up');
+  $('#b-free').disabled = false;
+  loadKeep();
+};
+
+async function load() {
+  state = await invoke('get_state');
+  if (!cfg || !dirty()) { cfg = structuredClone(state.config); orig = structuredClone(state.config); }
+  fill();
+}
+listen('state-changed', load);
+listen('open-section', (s) => { const [sec, to] = String(s).split(':'); show(sec); if (to) setTimeout(() => document.getElementById(to)?.scrollIntoView({ block: 'start' }), 600); });
+listen('engine', (ev) => { if (ev.type === 'stats' && state) { state.stats = ev; storageFill(); } });
+await load();
+{
+  const [sec, to] = (new URLSearchParams(location.search).get('s') || 'account').split(':');
+  show(sec);
+  if (to) setTimeout(() => document.getElementById(to)?.scrollIntoView({ block: 'start' }), 900);
+}
+</script>
+</body>
+</html>

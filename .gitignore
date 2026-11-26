@@ -1,0 +1,8 @@
+/target
+/app/gen/schemas
+__pycache__/
+*.pyc
+# personal run reports and local notes
+/docs/*-overnight.md
+*.log
+.env

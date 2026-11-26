@@ -1,0 +1,80 @@
+﻿[package]
+name = "drime-od"
+version = "0.1.0"
+edition = "2021"
+description = "On-demand (Cloud Files placeholder) sync client for Drime, including the encrypted Vault"
+license = "MIT"
+
+[lib]
+name = "drime_od"
+path = "src/lib.rs"
+
+[[bin]]
+name = "drime-od"
+path = "src/main.rs"
+
+[workspace]
+members = [".", "app", "shellext"]
+resolver = "2"
+
+[dependencies]
+winreg = "0.52"
+anyhow = "1"
+
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "signal"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "stream", "multipart"] }
+futures-util = "0.3"
+bytes = "1"
+url = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+base64 = "0.22"
+data-encoding = "2"
+sha2 = "0.10"
+rand = "0.8"
+scrypt = { version = "0.11", default-features = false }
+crypto_secretbox = "0.1"
+aes = "0.8"
+zeroize = "1"
+notify = "6"
+parking_lot = "0.12"
+memmap2 = "0.9"
+rpassword = "7"
+
+[dependencies.windows]
+version = "0.58"
+features = [
+  "Win32_Foundation",
+  "Win32_Storage_CloudFilters",
+  "Win32_Storage_FileSystem",
+  "Win32_System_CorrelationVector",
+  "Win32_System_IO",
+  "Win32_Security_Cryptography",
+  "Win32_UI_Shell",
+  "Win32_System_Com",
+  "Win32_System_Search",
+  "Win32_System_WinRT",
+  "Win32_System_Threading",
+  "Win32_System_Power",
+  "Win32_System_SystemInformation",
+  "Networking_Connectivity",
+  "Foundation",
+  "Storage",
+  "Storage_Provider",
+  "Storage_Streams",
+  "Security_Cryptography",
+]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# quick optimised builds while iterating (thin LTO, parallel codegen); `release` stays for the installer
+[profile.fast]
+inherits = "release"
+lto = "thin"
+codegen-units = 16

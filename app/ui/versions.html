@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Version history · OpenDrime</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: flex; flex-direction: column; }
+  main { flex: 1; overflow-y: auto; padding: 4px 22px 22px; }
+  .file { display: flex; gap: 12px; align-items: center; margin: 6px 0 18px; }
+  .file .ftile { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+  h1 { margin: 0; font: 700 18px/1.25 var(--font-display); word-break: break-word; }
+  .card { background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; }
+  .v { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+  .v + .v { border-top: 1px solid var(--line-2); }
+  .v .when { font-weight: 600; }
+  .v .acts { display: flex; gap: 6px; }
+  .v .btn { height: 30px; padding: 0 10px; font-size: 12.5px; }
+  .note { margin-top: 14px; font-size: 12.5px; color: var(--ink-2); display: flex; gap: 8px; }
+  .confirm { position: fixed; inset: 0; background: #0006; display: none; place-items: center; z-index: 30; }
+  .confirm.open { display: grid; }
+  .confirm .box { background: var(--surface); border-radius: 14px; padding: 18px; width: 380px; box-shadow: var(--shadow); }
+</style>
+</head>
+<body>
+<div class="titlebar" data-drag>
+  <div class="mark" id="mark" style="width:22px;height:22px"></div>
+  <span class="title">Version history</span>
+  <div class="winctl"><button data-win="close" class="close" id="wclose" aria-label="Close"></button></div>
+</div>
+<main>
+  <div class="file"><div class="ftile" id="ficon"></div><div class="grow"><h1 id="name">—</h1><div class="small muted" id="where"></div></div></div>
+  <div class="card" id="list"><div class="v"><span class="spinner sm"></span><span class="muted">Loading versions…</span></div></div>
+  <div class="note" id="note"></div>
+</main>
+<div class="confirm" id="confirm"><div class="box">
+  <b id="c-title">Restore this version?</b>
+  <p class="small muted" id="c-text" style="margin:8px 0 16px"></p>
+  <div class="row" style="justify-content:flex-end"><button class="btn" id="c-no">Cancel</button><button class="btn primary" id="c-yes">Restore</button></div>
+</div></div>
+<script type="module">
+import { invoke, icon, markSvg, esc, fmtBytes, toast, wireWindowControls } from './app.js';
+const $ = (s) => document.querySelector(s);
+$('#mark').innerHTML = markSvg; $('#wclose').innerHTML = icon('x', 'sm');
+$('#ficon').innerHTML = icon('file'); $('#note').innerHTML = icon('info', 'sm') + '<span>Drime keeps a version each time this file changes. Restoring makes that version the current one; the version you replace stays in this list.</span>';
+wireWindowControls();
+const rel = new URLSearchParams(location.search).get('rel') || '';
+const parts = rel.split('\\');
+$('#name').textContent = parts.pop();
+$('#where').textContent = parts.join(' › ');
+
+const fmtDate = (s) => { const d = new Date(String(s).replace(' ', 'T') + (String(s).endsWith('Z') ? '' : 'Z')); return isNaN(d) ? String(s) : d.toLocaleString(); };
+const label = (s) => { const d = new Date(String(s).replace(' ', 'T') + (String(s).endsWith('Z') ? '' : 'Z')); return isNaN(d) ? 'old' : d.toISOString().slice(0, 16).replace('T', ' ').replace(':', ''); };
+
+function ask(title, text, yes) {
+  return new Promise((res) => {
+    $('#c-title').textContent = title; $('#c-text').textContent = text; $('#c-yes').textContent = yes;
+    $('#c-yes').className = 'btn ' + (yes.startsWith('Delete') ? 'danger' : 'primary');
+    $('#confirm').classList.add('open');
+    $('#c-yes').onclick = () => { $('#confirm').classList.remove('open'); res(true); };
+    $('#c-no').onclick = () => { $('#confirm').classList.remove('open'); res(false); };
+  });
+}
+
+async function load() {
+  let r;
+  try { r = await invoke('versions', { rel }); }
+  catch (e) { $('#list').innerHTML = `<div class="v small" style="color:var(--err)">${esc(e)}</div>`; return; }
+  const vs = r.versions;
+  if (!vs.length) { $('#list').innerHTML = '<div class="v small muted">No earlier versions yet. Drime starts keeping them the next time this file changes.</div>'; return; }
+  $('#list').innerHTML = vs.map((v, i) => `<div class="v">
+      <div class="grow"><div class="when">${esc(fmtDate(v.created_at))} ${v.current ? '<span class="pill ok" style="margin-left:6px">Current</span>' : ''}</div>
+        <div class="small muted">${fmtBytes(+v.size || 0)}${v.user ? ' · ' + esc(v.user) : ''}</div></div>
+      <div class="acts">
+        <button class="btn" data-a="save" data-i="${i}" title="Save a copy next to the file">${icon('down', 'sm')}Copy</button>
+        ${v.current ? '' : `<button class="btn" data-a="restore" data-i="${i}">${icon('sync', 'sm')}Restore</button>
+        <button class="iconbtn" data-a="delete" data-i="${i}" title="Delete this version" aria-label="Delete this version">${icon('trash', 'sm')}</button>`}
+      </div></div>`).join('');
+  $('#list').querySelectorAll('[data-a]').forEach((b) => (b.onclick = async () => {
+    const v = vs[+b.dataset.i];
+    try {
+      if (b.dataset.a === 'save') { const n = await invoke('version_save', { rel, version: v.id, label: label(v.created_at) }); toast(`Saved as ${n}`); }
+      if (b.dataset.a === 'restore' && await ask('Restore this version?', `The file becomes the version from ${fmtDate(v.created_at)}. The current content stays available as a version.`, 'Restore')) {
+        await invoke('version_restore', { rel, version: v.id }); toast('Version restored'); load();
+      }
+      if (b.dataset.a === 'delete' && await ask('Delete this version?', 'This version is removed from Drime permanently. This cannot be undone.', 'Delete version')) {
+        await invoke('version_delete', { version: v.id }); toast('Version deleted'); load();
+      }
+    } catch (e) { toast(String(e)); }
+  }));
+}
+load();
+</script>
+</body>
+</html>
