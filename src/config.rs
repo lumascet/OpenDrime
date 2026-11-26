@@ -53,7 +53,8 @@ pub struct Config {
     pub pause_on_battery: bool,
     /// team workspaces synced into folders of their own next to the sync folder
     pub workspaces: Vec<WorkspaceSync>,
-    /// GitHub repository ("owner/name") whose releases are checked for updates; empty = off
+    /// GitHub repository ("owner/name") whose releases are checked for updates; empty = the
+    /// project's own (DEFAULT_UPDATE_REPO)
     pub update_repo: String,
     /// "auto" (Windows display language), "en" or "de"
     pub language: String,
@@ -67,7 +68,16 @@ pub struct WorkspaceSync {
     pub enabled: bool,
 }
 
+/// Where the update check looks for releases unless the settings name another repository.
+pub const DEFAULT_UPDATE_REPO: &str = "lumascet/OpenDrime";
+
 impl Config {
+    /// The repository the update check uses.
+    pub fn update_source(&self) -> String {
+        let r = self.update_repo.trim();
+        if r.is_empty() { DEFAULT_UPDATE_REPO.to_string() } else { r.to_string() }
+    }
+
     /// Local folder of a synced team workspace: "<sync folder> - <name>" next to it.
     pub fn workspace_root(&self, name: &str) -> PathBuf {
         let clean: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || (c as u32) < 32 { '_' } else { c }).collect();

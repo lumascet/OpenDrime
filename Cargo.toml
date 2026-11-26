@@ -14,7 +14,7 @@ name = "drime-od"
 path = "src/main.rs"
 
 [workspace]
-members = [".", "app", "shellext"]
+members = [".", "app", "shellext", "setup"]
 resolver = "2"
 
 [dependencies]

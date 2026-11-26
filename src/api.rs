@@ -81,9 +81,14 @@ impl Entry {
     }
 
     /// Which content this entry has: changes with every new content, not with renames or moves
-    /// (Drive: the stored object's key; Vault: the wrapped file key, new for every upload).
+    /// (Drive: the stored object's key; Vault: the wrapped file key, new for every upload). A Vault
+    /// entry from an upload response also has a stored object's key, which the Vault listing
+    /// doesn't: the wrapped key decides for Vault entries.
     pub fn content_tag(&self) -> Option<&str> {
-        self.file_name.as_deref().or(self.wrapped_file_key.as_deref()).filter(|t| !t.is_empty())
+        match self.wrapped_file_key.as_deref().filter(|t| !t.is_empty()) {
+            Some(k) => Some(k),
+            None => self.file_name.as_deref().filter(|t| !t.is_empty()),
+        }
     }
 
     /// Download hash; `sync/tree` omits it, but it is base64("<id>|") without padding.
@@ -1578,6 +1583,18 @@ fn pages_around(missing: &HashSet<i64>, present: &[i64]) -> std::collections::BT
 #[cfg(test)]
 mod guard_tests {
     use super::*;
+
+    #[test]
+    fn content_tag_of_drive_and_vault_entries() {
+        let drive = Entry { file_name: Some("obj-1".into()), ..Default::default() };
+        assert_eq!(drive.content_tag(), Some("obj-1"));
+        // a Vault upload response carries a stored object's key too; the listing only the wrapped key
+        let uploaded = Entry { file_name: Some("obj-2".into()), wrapped_file_key: Some("wk".into()), ..Default::default() };
+        let listed = Entry { wrapped_file_key: Some("wk".into()), ..Default::default() };
+        assert_eq!(uploaded.content_tag(), listed.content_tag());
+        assert_eq!(Entry::default().content_tag(), None);
+        assert_eq!(Entry { file_name: Some(String::new()), ..Default::default() }.content_tag(), None);
+    }
 
     fn e(id: i64, name: &str, parent: Option<i64>) -> Entry {
         Entry { id, name: name.into(), parent_id: parent, ..Default::default() }

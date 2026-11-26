@@ -1,0 +1,14 @@
+[package]
+name = "opendrime-setup"
+version = "0.1.0"
+edition = "2021"
+description = "OpenDrime installer: unpacks the app and runs its own installation"
+license = "MIT"
+build = "build.rs"
+
+[[bin]]
+name = "opendrime-setup"
+path = "src/main.rs"
+
+[build-dependencies]
+embed-resource = "3.0.12"

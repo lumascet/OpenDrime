@@ -4,12 +4,11 @@ An unofficial Windows sync client for [Drime](https://drime.cloud), including th
 encrypted **Vault**. Files appear in Explorer with their real size and take no disk space until
 they are opened, like OneDrive's "Files On-Demand". It is built on the Windows Cloud Files API.
 
-> **Not affiliated with Drime.** OpenDrime talks to Drime's web API, much of which is
-> undocumented and can change without notice. It signs in with the client id of Drime's own
-> desktop app (OAuth with PKCE, no client secret). Use it at your own risk and keep other copies
-> of data you can't lose.
-
-> **Made with AI.** This app was created with Claude (Anthropic's AI coding assistant).
+> **Disclaimer.** OpenDrime is not affiliated with Drime, and it was created with Claude
+> (Anthropic's AI coding assistant). It talks to Drime's web API, much of which is undocumented
+> and can change without notice, and it signs in with the client id of Drime's own desktop app
+> (OAuth with PKCE, no client secret). Use it at your own risk and keep other copies of data you
+> can't lose.
 
 It was written because the official desktop app couldn't sync large vaults: it requested the
 whole Vault listing at once, and that timed out on Drime's side. OpenDrime reads it page by page,

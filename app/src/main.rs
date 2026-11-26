@@ -1196,7 +1196,7 @@ static UPDATE: parking_lot::Mutex<Option<(String, String)>> = parking_lot::Mutex
 
 #[tauri::command]
 async fn check_updates(app: AppHandle, notify_user: Option<bool>) -> Res<Value> {
-    let repo = Config::load().update_repo;
+    let repo = Config::load().update_source();
     let found = install::check_update(&repo).await.map_err(ae)?;
     *UPDATE.lock() = found.clone();
     if let (Some((v, _)), Some(true)) = (&found, notify_user) {
@@ -1208,7 +1208,7 @@ async fn check_updates(app: AppHandle, notify_user: Option<bool>) -> Res<Value> 
 #[tauri::command]
 fn update_info() -> Value {
     let u = UPDATE.lock().clone();
-    json!({ "current": env!("CARGO_PKG_VERSION"), "repo": Config::load().update_repo, "latest": u.as_ref().map(|f| f.0.clone()), "url": u.map(|f| f.1),
+    json!({ "current": env!("CARGO_PKG_VERSION"), "repo": Config::load().update_source(), "latest": u.as_ref().map(|f| f.0.clone()), "url": u.map(|f| f.1),
             "installed": install::is_installed_copy(), "install_dir": install::install_dir().to_string_lossy(),
             "exe": std::env::current_exe().ok().and_then(|e| e.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default() })
 }

@@ -2532,7 +2532,10 @@ impl Engine {
         self.nonces.lock().retain(|k, _| k.0 != id.id);
         use std::os::windows::fs::MetadataExt;
         let synced_mtime = std::fs::metadata(abs).ok().map(|m| m.last_write_time() as i64);
-        match entry.content_tag() {
+        // Drive: the response names the stored object like the listing does. Vault: the response
+        // may differ from the listing in what it carries, so the next listing sets it (as for a
+        // file from before tags were kept).
+        match entry.content_tag().filter(|_| area == Area::Drive) {
             Some(t) => self.content_tags.lock().insert(id, t.to_string()),
             None => self.content_tags.lock().remove(&id),
         };
