@@ -13,6 +13,17 @@ It was written because the official desktop app couldn't sync large vaults: it r
 whole Vault listing at once, and that timed out on Drime's side. OpenDrime reads it page by page,
 the way the web app does. The protocol notes are in [PROTOCOL.md](PROTOCOL.md).
 
+<p align="center">
+  <img src="docs/screenshots/popup.png" width="300" alt="Tray popup: everything up to date">
+  <img src="docs/screenshots/popup-syncing.png" width="300" alt="Tray popup while syncing">
+</p>
+<p align="center">
+  <img src="docs/screenshots/settings-storage.png" width="610" alt="Settings: what uses your Drime storage">
+  <img src="docs/screenshots/settings-backups.png" width="610" alt="Settings: folder backups and restore">
+</p>
+
+<sub>Screenshots use invented demo data (`app/tools/demo`).</sub>
+
 ## Features
 
 **Sync**
