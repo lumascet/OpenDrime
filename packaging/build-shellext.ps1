@@ -16,7 +16,9 @@ if (-not (Test-Path (Join-Path $sdk "makeappx.exe"))) {
     if (-not $kit) { throw "Windows SDK tools (makeappx, signtool) not found" }
     $sdk = $kit.DirectoryName
 }
-$version = ((Select-String -Path (Join-Path $root "app\Cargo.toml") -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value)
+# the workspace's one version ([workspace.package] in the root Cargo.toml)
+$version = ([regex]'(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"').Match((Get-Content (Join-Path $root "Cargo.toml") -Raw)).Groups[1].Value
+if (-not $version) { throw "no [workspace.package] version in Cargo.toml" }
 $v4 = (($version -split '[.-]')[0..2] + '0') -join '.'
 
 $dll = Join-Path $out "opendrime_shell.dll"

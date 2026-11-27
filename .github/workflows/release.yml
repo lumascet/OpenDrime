@@ -1,7 +1,7 @@
 # Release OpenDrime when the version on main changes.
 #
-# You choose the version: `.\release.ps1 -SetVersion 0.2.0` writes it into every manifest and
-# commits "Version 0.2.0"; push that to main. On every push to main the check job reads the version
+# You choose the version: `.\release.ps1 -SetVersion 0.2.0` sets it in Cargo.toml
+# ([workspace.package], the only place) and commits "Version 0.2.0"; push that to main. On every push to main the check job reads the version
 # from Cargo.toml; if there's no tag v<version> yet, the release job builds everything and the
 # installer on a Windows runner (release.ps1), tags that commit v<version> and publishes the GitHub
 # release with the installer and notes. Pushes that don't change the version release nothing.
@@ -44,7 +44,9 @@ jobs:
       - id: v
         name: Is this version released already?
         run: |
-          version=$(grep -m1 -E '^version\s*=' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          # the one version: [workspace.package] in Cargo.toml
+          version=$(awk '/^\[/{s=($0=="[workspace.package]")} s && /^version[ \t]*=/{gsub(/.*= *"|".*/,""); print; exit}' Cargo.toml)
+          [ -n "$version" ] || { echo "no [workspace.package] version in Cargo.toml"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
             echo "release=false" >> "$GITHUB_OUTPUT"

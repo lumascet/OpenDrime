@@ -1,6 +1,6 @@
 ﻿[package]
 name = "opendrime-shell"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 description = "Windows 11 context-menu commands (IExplorerCommand) for OpenDrime, loaded through a sparse MSIX package"
 

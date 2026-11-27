@@ -1,6 +1,7 @@
 # Releases of OpenDrime. You choose the version; GitHub Actions does the rest.
 #
-#   .\release.ps1 -SetVersion 0.2.0   write 0.2.0 into every manifest and commit "Version 0.2.0"
+#   .\release.ps1 -SetVersion 0.2.0   set the version ([workspace.package] in Cargo.toml, the only
+#                                     place it is written) to 0.2.0 and commit "Version 0.2.0"
 #                                     (locally). Pushing it to main releases it: the Release workflow
 #                                     (.github/workflows/release.yml) sees a version without a tag.
 #   .\release.ps1                     publish the version main has, if it has no tag yet: unit tests,
@@ -21,17 +22,10 @@ $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:LOCALAPPDATA\Microsoft\WinGet\Pack
 function Step($t) { Write-Host "`n== $t" -ForegroundColor Cyan }
 function Invoke-Git { & git.exe @args; if ($LASTEXITCODE -ne 0) { throw "git $($args -join ' ') failed" } }
 
-$versioned = @('Cargo.toml', 'app/Cargo.toml', 'shellext/Cargo.toml', 'setup/Cargo.toml', 'app/tauri.conf.json')
-$cargoVersion = [regex]'(?m)^(version\s*=\s*")([^"]+)(")'   # the first one: [package]
-$jsonVersion = [regex]'("version"\s*:\s*")([^"]+)(")'
-function Get-Versions {
-  $v = [ordered]@{}
-  foreach ($f in $versioned) {
-    $re = if ($f -like '*.json') { $jsonVersion } else { $cargoVersion }
-    $v[$f] = $re.Match([IO.File]::ReadAllText("$PWD/$f")).Groups[2].Value
-  }
-  $v
-}
+# the one version of everything: [workspace.package] in Cargo.toml (every package takes it, and the
+# app's Tauri config takes the app package's)
+$versionRe = [regex]'(?ms)(^\[workspace\.package\].*?^version\s*=\s*")([^"]+)(")'
+function Get-Version { $versionRe.Match([IO.File]::ReadAllText("$PWD/Cargo.toml")).Groups[2].Value }
 # rewrite a text file, keeping whether it starts with a UTF-8 BOM
 function Write-Text($f, $text) {
   $b = [IO.File]::ReadAllBytes("$PWD/$f")
@@ -48,8 +42,8 @@ Invoke-Git fetch --quiet --tags origin
 $remote = (git remote get-url origin).Trim()
 if ($remote -notmatch 'github\.com[:/](?<repo>[^/]+/[^/.]+?)(\.git)?$') { throw "origin is not a GitHub repository: $remote" }
 $repo = $Matches.repo
-$versions = Get-Versions
-$current = $versions['Cargo.toml']
+$current = Get-Version
+if (-not $current) { throw 'no [workspace.package] version in Cargo.toml' }
 
 # ================================================================ choose the version
 if ($SetVersion) {
@@ -57,16 +51,13 @@ if ($SetVersion) {
   if ($SetVersion -notmatch '^\d+\.\d+\.\d+$') { throw "the version must look like 1.2.3 (got $SetVersion)" }
   if (git tag --list "v$SetVersion") { throw "v$SetVersion is released already" }
   if (-not (Test-Newer $SetVersion $current)) { Write-Warning "$SetVersion is not newer than $current" }
-  if (git status --porcelain -- $versioned Cargo.lock) { throw 'the version files have uncommitted changes; commit or stash them first' }
+  if (git status --porcelain -- Cargo.toml Cargo.lock) { throw 'Cargo.toml or Cargo.lock has uncommitted changes; commit or stash them first' }
   Step "version $current -> $SetVersion"
-  foreach ($f in $versioned) {
-    $re = if ($f -like '*.json') { $jsonVersion } else { $cargoVersion }
-    Write-Text $f ($re.Replace([IO.File]::ReadAllText("$PWD/$f"), "`${1}$SetVersion`${3}", 1))
-  }
+  Write-Text 'Cargo.toml' ($versionRe.Replace([IO.File]::ReadAllText("$PWD/Cargo.toml"), "`${1}$SetVersion`${3}", 1))
   # Cargo.lock lists the workspace's own versions too
   cargo update --workspace --offline --quiet
   if ($LASTEXITCODE -ne 0) { throw 'cargo update --workspace failed' }
-  Invoke-Git add -- $versioned Cargo.lock
+  Invoke-Git add -- Cargo.toml Cargo.lock
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
   $env:GIT_COMMITTER_DATE = "@$now +0000"
   try { Invoke-Git commit --quiet --date "@$now +0000" -m "Version $SetVersion" } finally { Remove-Item Env:\GIT_COMMITTER_DATE }
@@ -77,8 +68,6 @@ if ($SetVersion) {
 # ================================================================ publish the version main has
 Step 'checking the repository'
 $Version = $current
-$odd = $versions.GetEnumerator() | Where-Object { $_.Value -ne $Version }
-if ($odd) { throw "the manifests disagree: $(($odd | ForEach-Object { "$($_.Key) has $($_.Value)" }) -join ', ') (Cargo.toml: $Version); use -SetVersion" }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "the version must look like 1.2.3 (got $Version)" }
 $tag = "v$Version"
 if ((git tag --list $tag) -and -not $DryRun) { Write-Host "$tag is released already: nothing to do"; return }

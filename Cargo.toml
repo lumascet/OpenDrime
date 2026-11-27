@@ -1,6 +1,6 @@
 ﻿[package]
 name = "drime-od"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 description = "On-demand (Cloud Files placeholder) sync client for Drime, including the encrypted Vault"
 license = "MIT"
@@ -16,6 +16,10 @@ path = "src/main.rs"
 [workspace]
 members = [".", "app", "shellext", "setup"]
 resolver = "2"
+
+# the one version of everything: release.ps1 -SetVersion changes it, a new one on main is released
+[workspace.package]
+version = "0.1.0"
 
 [dependencies]
 winreg = "0.52"

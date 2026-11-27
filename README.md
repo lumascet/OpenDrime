@@ -114,7 +114,7 @@ The Explorer context-menu extension (`shellext`) is packaged as a sparse MSIX by
 You choose the version, and a push to `main` releases it:
 
 ```powershell
-.\release.ps1 -SetVersion 0.2.0    # writes 0.2.0 into every manifest, commits "Version 0.2.0"
+.\release.ps1 -SetVersion 0.2.0    # sets the version in Cargo.toml, commits "Version 0.2.0"
 git push
 ```
 
