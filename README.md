@@ -111,24 +111,32 @@ The Explorer context-menu extension (`shellext`) is packaged as a sparse MSIX by
 
 ## Releases
 
-Releases are made by GitHub Actions: **Actions > Release > Run workflow**, choose the version step
-(patch, minor, major) or an exact version. The workflow runs `release.ps1` on a Windows runner:
+You choose the version, and a push to `main` releases it:
 
-1. It raises the version and runs the unit tests.
+```powershell
+.\release.ps1 -SetVersion 0.2.0    # writes 0.2.0 into every manifest, commits "Version 0.2.0"
+git push
+```
+
+On every push to `main`, the Release workflow reads the version from `Cargo.toml`. If there is no
+tag `v<version>` yet, it runs `release.ps1` on a Windows runner:
+
+1. It runs the unit tests.
 2. It builds everything and `OpenDrime-Setup-<version>.exe`.
-3. It commits "Release vX.Y.Z", tags it and pushes.
+3. It tags that commit `v<version>`.
 4. It publishes the GitHub release with the installer and notes listing the changes since the last
-   tag.
+   release.
 
-*Dry run* only builds. The installer and notes are then attached to the workflow run.
+Pushes that don't change the version release nothing. **Actions > Release > Run workflow** makes a
+dry run, which builds the installer and notes and attaches them to the workflow run.
 
 The installer unpacks the app and runs its own installation, per user and without admin rights.
 Installed copies find new releases through the update check in Settings > About.
 
 The context-menu extension is signed with the project's certificate. Add it as the repository
 secrets `OPENDRIME_SIGNING_PFX` (the base64 of the `.pfx`) and `OPENDRIME_SIGNING_PASSWORD`.
-Without them, releases are built without the extension. `.\release.ps1 [-DryRun]` does the same
-locally; it needs the GitHub CLI signed in to publish.
+Without them, releases are built without the extension. `.\release.ps1 -DryRun` builds the same
+installer locally.
 
 The crypto tests use vectors generated with Drime's own code: the EME and filename code from the
 web bundle (`tools/eme_vectors.js`), and the `libsodium` shipped with the desktop app

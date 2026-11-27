@@ -1,7 +1,13 @@
-# Release OpenDrime from GitHub: Actions > Release > Run workflow.
-# Runs release.ps1 on a Windows runner: bumps the version, builds everything and the installer,
-# commits "Release vX.Y.Z", tags it, pushes and publishes the GitHub release with the installer.
-# "Dry run" only builds: the installer and the release notes are attached to the run as an artifact.
+# Release OpenDrime when the version on main changes.
+#
+# You choose the version: `.\release.ps1 -SetVersion 0.2.0` writes it into every manifest and
+# commits "Version 0.2.0"; push that to main. On every push to main the check job reads the version
+# from Cargo.toml; if there's no tag v<version> yet, the release job builds everything and the
+# installer on a Windows runner (release.ps1), tags that commit v<version> and publishes the GitHub
+# release with the installer and notes. Pushes that don't change the version release nothing.
+#
+# Actions > Release > Run workflow: a dry run builds the installer and notes and attaches them to the
+# run, without tag or release.
 #
 # The Windows 11 context-menu extension is signed with the project's certificate; add it as the
 # secrets OPENDRIME_SIGNING_PFX (base64 of the .pfx) and OPENDRIME_SIGNING_PASSWORD. Without them
@@ -9,21 +15,14 @@
 name: Release
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
-      bump:
-        description: Version step
-        type: choice
-        options: [patch, minor, major]
-        default: patch
-      version:
-        description: Exact version (x.y.z); overrides the step
-        type: string
-        default: ''
       dry_run:
         description: Dry run (build only, no tag or release)
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
@@ -33,13 +32,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        name: Is this version released already?
+        run: |
+          version=$(grep -m1 -E '^version\s*=' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "v$version is released already: nothing to do" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "v$version has no release yet" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   release:
+    needs: check
+    if: needs.check.outputs.release == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
 
       - name: MinGW tools (dlltool, windres) for the GNU toolchain
@@ -59,23 +81,18 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Release
+      - name: Release v${{ needs.check.outputs.version }}
         # Windows PowerShell 5.1, which release.ps1 is tested with
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
-          BUMP: ${{ inputs.bump }}
-          VERSION: ${{ inputs.version }}
-          DRY_RUN: ${{ inputs.dry_run }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           OPENDRIME_SIGNING_PFX: ${{ secrets.OPENDRIME_SIGNING_PFX }}
           OPENDRIME_SIGNING_PASSWORD: ${{ secrets.OPENDRIME_SIGNING_PASSWORD }}
         run: |
           git config user.name lumascet
           git config user.email 52469642+lumascet@users.noreply.github.com
-          $a = @{ Bump = $env:BUMP }
-          if ($env:VERSION) { $a.Version = $env:VERSION }
-          if ($env:DRY_RUN -eq 'true') { $a.DryRun = $true }
-          ./release.ps1 @a
+          if ($env:DRY_RUN -eq 'true') { ./release.ps1 -DryRun } else { ./release.ps1 }
 
       - name: Keep the installer and notes with the run
         if: always()
