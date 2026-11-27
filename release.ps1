@@ -86,8 +86,14 @@ try {
   New-Item -ItemType Directory $payload | Out-Null
   Copy-Item target/release/drime-od-app.exe (Join-Path $payload 'OpenDrime.exe')
   Copy-Item target/release/drime-od.exe $payload
-  foreach ($f in 'WebView2Loader.dll', 'OpenDrimeShell.dll', 'OpenDrime.ShellExt.msix', 'OpenDrime-signing.cer') {
-    if (Test-Path "target/release/$f") { Copy-Item "target/release/$f" $payload } else { Write-Warning "$f not built; the installer goes without it" }
+  if (Test-Path target/release/WebView2Loader.dll) { Copy-Item target/release/WebView2Loader.dll $payload } else { Write-Warning 'WebView2Loader.dll not built' }
+  # the context-menu extension only as a whole: its package is signed only once the certificate
+  # is there (without it the package may exist unsigned, and Windows would refuse it)
+  $shell = 'OpenDrimeShell.dll', 'OpenDrime.ShellExt.msix', 'OpenDrime-signing.cer'
+  if (($shell | Where-Object { -not (Test-Path "target/release/$_") }).Count -eq 0) {
+    $shell | ForEach-Object { Copy-Item "target/release/$_" $payload }
+  } else {
+    Write-Warning 'the context-menu extension was not packaged and signed; the installer goes without it'
   }
   $env:OPENDRIME_SETUP_PAYLOAD = $payload
   cargo build --profile release -p opendrime-setup
