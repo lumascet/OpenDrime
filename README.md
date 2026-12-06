@@ -12,7 +12,7 @@ they are opened, like OneDrive's "Files On-Demand". It is built on the Windows C
 
 It was written because the official desktop app couldn't sync large vaults: it requested the
 whole Vault listing at once, and that timed out on Drime's side. OpenDrime reads it page by page,
-the way the web app does. The protocol notes are in [PROTOCOL.md](PROTOCOL.md).
+the way the web app does. The protocol notes are in [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 <p align="center">
   <img src="docs/screenshots/popup.png" width="300" alt="Tray popup: everything up to date">
@@ -23,7 +23,7 @@ the way the web app does. The protocol notes are in [PROTOCOL.md](PROTOCOL.md).
   <img src="docs/screenshots/settings-backups.png" width="610" alt="Settings: folder backups and restore">
 </p>
 
-<sub>Screenshots use invented demo data (`app/tools/demo`).</sub>
+<sub>Screenshots use invented demo data (`tools/demo`).</sub>
 
 ## Features
 
@@ -94,32 +94,46 @@ opendrime-cli accept-missing     # confirm items reported missing are really gon
 Settings, sign-in and logs live in `%APPDATA%\drime-od` (`config.json`, `drime-od.log`). For more
 detail in the log, set `$env:DRIME_OD_LOG="drime_od=debug"`.
 
+## Layout
+
+| Folder | What |
+|---|---|
+| `crates/core` | the library: Drime API, Vault crypto, Cloud Files sync engine, backups |
+| `crates/cli` | the command line tool (`opendrime-cli.exe`) |
+| `crates/app` | the desktop app (Tauri): tray, popup, settings |
+| `crates/shell` | the Windows 11 context-menu extension |
+| `crates/setup` | the installer |
+| `scripts/` | build, release and packaging |
+| `tools/` | icon generators, UI check, screenshot demo, crypto test vectors |
+| `tests/` | live tests, benchmarks, checks |
+| `docs/` | protocol notes, screenshots |
+
 ## Build
 
 Rust stable with the `x86_64-pc-windows-gnu` target, so no Visual Studio is needed. WinLibs MinGW
 must be on `PATH` (for `dlltool`), and Python 3 is needed for the UI check.
 
 ```powershell
-.\build.ps1            # quick optimised build -> target\fast\
-.\build.ps1 release    # full optimisation     -> target\release\
+.\scripts\build.ps1            # quick optimised build -> target\fast\
+.\scripts\build.ps1 release    # full optimisation     -> target\release\
 cargo test --lib       # unit tests, no network
 cargo run -- selftest  # the Cloud Files layer against a temporary sync root
 ```
 
-The Explorer context-menu extension (`shellext`) is packaged as a sparse MSIX by
-`packaging\build-shellext.ps1`.
+The Explorer context-menu extension (`crates/shell`) is packaged as a sparse MSIX by
+`scripts\build-shellext.ps1`.
 
 ## Releases
 
 You choose the version, and a push to `main` releases it:
 
 ```powershell
-.\release.ps1 -SetVersion 0.2.0    # sets the version in Cargo.toml, commits "Version 0.2.0"
+.\scripts\release.ps1 -SetVersion 0.2.0    # sets the version in Cargo.toml, commits "Version 0.2.0"
 git push
 ```
 
 On every push to `main`, the Release workflow reads the version from `Cargo.toml`. If there is no
-tag `v<version>` yet, it runs `release.ps1` on a Windows runner:
+tag `v<version>` yet, it runs `scripts/release.ps1` on a Windows runner:
 
 1. It runs the unit tests.
 2. It builds everything and `OpenDrime-Setup-<version>.exe`.
@@ -135,7 +149,7 @@ Installed copies find new releases through the update check in Settings > About.
 
 The context-menu extension is signed with the project's certificate. Add it as the repository
 secrets `OPENDRIME_SIGNING_PFX` (the base64 of the `.pfx`) and `OPENDRIME_SIGNING_PASSWORD`.
-Without them, releases are built without the extension. `.\release.ps1 -DryRun` builds the same
+Without them, releases are built without the extension. `.\scripts\release.ps1 -DryRun` builds the same
 installer locally.
 
 The crypto tests use vectors generated with Drime's own code: the EME and filename code from the
@@ -144,10 +158,18 @@ web bundle (`tools/eme_vectors.js`), and the `libsodium` shipped with the deskto
 
 ## Live tests
 
-`tests/` holds end-to-end tests that run against a real Drime account. They use
-`tests/live_test.py`, `edge_test.py`, `conflict_test.py` and `offline_test.py`, with
-`overnight.py` as a long soak run. They only create and delete items in `_drime-od-*` test
-folders.
+`tests/live/` holds end-to-end tests that drive the real app against a real Drime account:
+
+- `live_test.py`, `edge_test.py`, `conflict_test.py` and `offline_test.py` cover the sync itself.
+- `same_size_test.py`, `repair_test.py`, `backup_test.py`, `brake_test.py`,
+  `brake_message_test.py` and `protection_test.py` cover features.
+- `overnight.py` is a long soak run.
+
+They only create and delete items in `_drime-od-*` test folders, and they check that the protected
+folders in the settings are the same afterwards. Shared paths and helpers are in
+`tests/common.py`. `tests/bench/` measures speeds, and `tests/check_sync.py` and
+`tests/check_tree.py` are read-only checks of the sync state and of Drime's listing. Build first
+with `scripts/build.ps1`.
 
 - **Before running them:** don't run them on an account with data you care about unless you have
   read them. On a large account, set `DRIME_OD_TEST_WAIT=600`, because changes take minutes to

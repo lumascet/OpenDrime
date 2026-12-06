@@ -1,5 +1,5 @@
 /target
-/app/gen/schemas
+/crates/app/gen/schemas
 __pycache__/
 *.pyc
 # personal run reports and local notes

@@ -1097,7 +1097,6 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bytes",
- "clap",
  "crypto_secretbox",
  "data-encoding",
  "futures-util",
@@ -1106,14 +1105,12 @@ dependencies = [
  "parking_lot",
  "rand 0.8.8",
  "reqwest 0.12.28",
- "rpassword",
  "scrypt",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "url",
  "windows 0.58.0",
  "winreg 0.52.0",
@@ -1142,6 +1139,24 @@ dependencies = [
  "url",
  "windows 0.58.0",
  "winreg 0.52.0",
+]
+
+[[package]]
+name = "drime-od-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bytes",
+ "clap",
+ "drime-od",
+ "futures-util",
+ "rand 0.8.8",
+ "rpassword",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

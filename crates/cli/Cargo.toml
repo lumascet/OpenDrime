@@ -1,0 +1,25 @@
+[package]
+name = "drime-od-cli"
+version.workspace = true
+edition = "2021"
+description = "OpenDrime command line tool (installed as opendrime-cli.exe)"
+license = "MIT"
+
+# built as drime-od.exe: the installer and the scripts expect that name
+[[bin]]
+name = "drime-od"
+path = "src/main.rs"
+
+[dependencies]
+drime-od = { path = "../core" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "signal"] }
+futures-util = "0.3"
+bytes = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+base64 = "0.22"
+rand = "0.8"
+rpassword = "7"
