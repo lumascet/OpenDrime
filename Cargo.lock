@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "drime-od"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes",
  "anyhow",
@@ -1119,7 +1119,7 @@ dependencies = [
 
 [[package]]
 name = "drime-od-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1143,7 +1143,7 @@ dependencies = [
 
 [[package]]
 name = "drime-od-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3042,14 +3042,14 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "opendrime-setup"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "embed-resource",
 ]
 
 [[package]]
 name = "opendrime-shell"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows 0.58.0",
  "windows-core 0.58.0",

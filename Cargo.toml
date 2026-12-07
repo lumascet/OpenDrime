@@ -4,7 +4,7 @@ resolver = "2"
 
 # the one version of everything: scripts/release.ps1 -SetVersion changes it, a new one on main is released
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 
 [profile.release]
 lto = true
