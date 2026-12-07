@@ -139,7 +139,7 @@ fn now_ms() -> i64 {
 }
 
 /// UTC ISO-8601 ("2026-11-19T22:41:00Z") from Unix milliseconds.
-fn iso(ms: i64) -> String {
+pub(crate) fn iso(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let (days, sod) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // civil-from-days (H. Hinnant)

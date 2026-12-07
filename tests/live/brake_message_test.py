@@ -23,10 +23,13 @@ try:
     os.makedirs(D); made = True
     for i in range(60): open(os.path.join(D, f'f{i:02d}.txt'), 'w').write(f'content {i}')
     check('60 files on Drime', wait(lambda: len(ls(NAME)) == 60, 240))
-    # two refreshes, so Drime's list has shown them and they are ordinary items
-    n = log().count('refresh: listing')
-    check('two refreshes', wait(lambda: log().count('refresh: listing') >= n + 2, 1200))
+    # a full listing that began after the uploads, so Drime's list has shown them and they are
+    # ordinary items (the change check starts one; a second is asked for to be sure)
     pop = page('popup')
+    n = log().count('refresh: listing')
+    first = wait(lambda: log().count('refresh: listing') >= n + 1, 300)
+    pop.ev("await window.__TAURI__.core.invoke('refresh_now'); return 1")
+    check('two refreshes', first and wait(lambda: log().count('refresh: listing') >= n + 2, 300))
     iss = "return (await window.__TAURI__.core.invoke('get_state')).issues.map(i=>i.message)"
     dom = "document.querySelector('[data-tab=issues]').click(); await new Promise(r=>setTimeout(r,1500)); return [document.querySelector('#icount').hidden, document.body.innerText.includes('suddenly disappeared')]"
     check('no message before', pop.ev(iss) == [] , str(pop.ev(iss))[:200])

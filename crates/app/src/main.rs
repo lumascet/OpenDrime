@@ -1657,7 +1657,8 @@ struct TrayMenu {
 fn main() {
     let log_dir = auth::data_dir().ok();
     let filter = tracing_subscriber::EnvFilter::try_from_env("DRIME_OD_LOG").unwrap_or_else(|_| "drime_od=info,drime_od_app=info".into());
-    match log_dir.and_then(|d| std::fs::OpenOptions::new().create(true).append(true).open(d.join("drime-od.log")).ok()) {
+    // kept to about 20 MB (+ one older file of the same size)
+    match log_dir.and_then(|d| drime_od::logfile::RotatingLog::open(&d.join("drime-od.log"), drime_od::logfile::LIMIT).ok()) {
         Some(f) => tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(std::sync::Mutex::new(f)).init(),
         None => tracing_subscriber::fmt().with_env_filter(filter).init(),
     }

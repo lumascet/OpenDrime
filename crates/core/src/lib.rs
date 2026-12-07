@@ -12,5 +12,6 @@ pub mod verify;
 pub mod restore;
 pub mod events;
 pub mod history;
+pub mod logfile;
 pub mod runner;
 pub mod selftest;

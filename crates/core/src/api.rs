@@ -124,7 +124,12 @@ pub struct Vault {
 
 /// Simple sliding-window limiter: at most `per_min` requests in any 60 s window.
 struct Limiter {
+    /// requests per minute now: the configured rate, lowered after 429s and recovering when quiet
     per_min: usize,
+    /// the configured rate
+    base: usize,
+    /// when per_min was last lowered or raised
+    adjusted_at: Option<Instant>,
     sent: std::collections::VecDeque<Instant>,
     pause_until: Option<Instant>,
     /// spread requests evenly (one per 60 s / per_min) instead of letting them go in bursts
@@ -133,6 +138,34 @@ struct Limiter {
 }
 
 impl Limiter {
+    fn new(per_min: usize) -> Self {
+        let per_min = per_min.max(1);
+        Limiter { per_min, base: per_min, adjusted_at: None, sent: Default::default(), pause_until: None, paced: false, next_slot: None }
+    }
+
+    /// Drime refused a request for too many: a quarter slower, down to a quarter of the configured
+    /// rate (the account's limit is shared with every other client, such as backups).
+    fn slow_down(&mut self) {
+        let floor = (self.base / 4).max(10).min(self.base);
+        let lower = (self.per_min * 3 / 4).max(floor);
+        if lower < self.per_min {
+            self.per_min = lower;
+            tracing::info!("API rate lowered to {lower} requests/min after Drime refused one for too many");
+        }
+        self.adjusted_at = Some(Instant::now());
+    }
+
+    /// A tenth of the configured rate back for every quiet minute.
+    fn recover(&mut self, now: Instant) {
+        if self.per_min < self.base && self.adjusted_at.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(60)) {
+            self.per_min = (self.per_min + (self.base / 10).max(1)).min(self.base);
+            self.adjusted_at = Some(now);
+            if self.per_min == self.base {
+                tracing::info!("API rate back to {} requests/min", self.base);
+            }
+        }
+    }
+
     async fn acquire(this: &Mutex<Limiter>) {
         loop {
             let mut slot = None;
@@ -150,6 +183,7 @@ impl Limiter {
                     None
                 }
                 .or_else(|| {
+                    l.recover(now);
                     while l.sent.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(60)) {
                         l.sent.pop_front();
                     }
@@ -241,6 +275,17 @@ fn guard_current() -> bool {
     GUARD.read().as_ref().is_some_and(|g| g.generation == crate::config::protection_generation())
 }
 
+/// The id is a protected folder or inside one (as of the last full listing, current settings).
+fn is_inside_protected(id: i64) -> bool {
+    GUARD.read().as_ref().is_some_and(|g| g.generation == crate::config::protection_generation() && g.inside.contains(&id))
+}
+
+/// A change event from Drime's feed that only concerns protected folders (a backup datastore
+/// writing its chunks): its folder is inside one, and so is the folder it moved to, if it moved.
+fn only_protected(parent: Option<i64>, new_parent: Option<i64>) -> bool {
+    parent.is_some_and(is_inside_protected) && new_parent.is_none_or(is_inside_protected)
+}
+
 fn refuse_protected(what: &str, ids: &[i64], g: Option<&Guard>) -> Result<()> {
     match g {
         Some(g) if ids.iter().any(|i| g.related.contains(i)) => {
@@ -313,7 +358,7 @@ impl Client {
             noredir,
             download_block: Arc::new(parking_lot::Mutex::new(None)),
             tokens: Arc::new(Mutex::new(tokens)),
-            limiter: Arc::new(Mutex::new(Limiter { per_min: per_min.max(1), sent: Default::default(), pause_until: None, paced: false, next_slot: None })),
+            limiter: Arc::new(Mutex::new(Limiter::new(per_min))),
             tuning: Arc::new(Tuning {
                 part_size: std::sync::atomic::AtomicU64::new(PART_SIZE),
                 upload_parallel: std::sync::atomic::AtomicUsize::new(UPLOAD_PARALLEL),
@@ -407,6 +452,11 @@ impl Client {
                     if busy || (st == StatusCode::TOO_MANY_REQUESTS && (ra.is_some() || quota_low)) {
                         let pause = Duration::from_secs(ra.unwrap_or(if busy { 5 } else { 10 }));
                         self.limiter.lock().await.pause_until = Some(Instant::now() + pause);
+                    }
+                    // and every 429 makes this client a little slower for a while (2026-12-05: a
+                    // backup job and a full listing together drew dozens of them in a few minutes)
+                    if st == StatusCode::TOO_MANY_REQUESTS {
+                        self.limiter.lock().await.slow_down();
                     }
                     warn!("{what}: HTTP {st}, retrying");
                     backoff(attempt, ra).await;
@@ -634,6 +684,65 @@ impl Client {
             note_protected(&out);
         }
         Ok((out.into_iter().filter(|e| e.deleted_at.is_none() && e.backup == 0 && e.backup_read_only == 0).collect(), sn))
+    }
+
+    /// Did anything change on the Drive after `sn` (a sync/tree listing's sn)? Reads Drime's change
+    /// feed, oldest first, 500 events a page. Events that only concern protected folders don't count.
+    /// Returns whether something changed and the sn to ask from next time. Reading more than
+    /// `max_pages` pages counts as a change (the caller then lists everything anyway).
+    pub async fn drive_changed_since(&self, workspace: i64, mut sn: i64, max_pages: usize) -> Result<(bool, i64)> {
+        for _ in 0..max_pages {
+            let v = self
+                .json("sync/changes", true, Method::GET, "sync/changes", &[("workspaceId", workspace.to_string()), ("sn", sn.to_string())], None)
+                .await?;
+            let id = |e: &Value, k: &str| e.get(k).and_then(Value::as_i64);
+            let relevant = v
+                .get("events")
+                .and_then(Value::as_array)
+                .is_some_and(|ev| ev.iter().any(|e| !(workspace == 0 && only_protected(id(e, "parent_id"), id(e, "new_parent_id")))));
+            let next = v.get("sn").and_then(Value::as_i64).unwrap_or(sn).max(sn);
+            if relevant {
+                return Ok((true, next));
+            }
+            if !v.get("has_more").and_then(Value::as_bool).unwrap_or(false) || next == sn {
+                return Ok((false, next));
+            }
+            sn = next;
+        }
+        Ok((true, sn))
+    }
+
+    /// Vault changes since `since` (an ISO-8601 UTC time): the entries changed since then (as in the
+    /// index), the ids deleted or moved to the trash (Drime keeps those 30 days), and Drime's own
+    /// time to ask from next time. Fails if Drime can't answer incrementally.
+    pub async fn vault_changes(&self, vault_id: i64, since: &str) -> Result<(Vec<Entry>, Vec<i64>, String)> {
+        let (mut entries, mut gone, mut cursor) = (vec![], vec![], String::new());
+        for page in 1..=50 {
+            let v = self
+                .json("vault changes", true, Method::GET, "vault/file-entries",
+                    &[("vaultId", vault_id.to_string()), ("all", "1".into()), ("fields", "index".into()), ("since", since.to_string()),
+                      ("page", page.to_string()), ("perPage", VAULT_PAGE.to_string())], None)
+                .await?;
+            let sync = v.get("sync").cloned().unwrap_or(Value::Null);
+            if sync.get("mode").and_then(Value::as_str) != Some("incremental") {
+                bail!("vault changes: Drime answered with a full listing");
+            }
+            if page == 1 {
+                cursor = sync.get("cursor").and_then(Value::as_str).unwrap_or(since).to_string();
+                for k in ["deleted_ids", "trashed_ids"] {
+                    gone.extend(v.get(k).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_i64));
+                }
+            }
+            let p = v.get("pagination").unwrap_or(&v);
+            let data: Vec<Entry> = serde_json::from_value(p.get("data").cloned().unwrap_or(json!([]))).context("vault changes")?;
+            let last = p.get("last_page").and_then(Value::as_i64).unwrap_or(page);
+            let n = data.len();
+            entries.extend(data);
+            if page >= last || n == 0 {
+                return Ok((entries, gone, cursor));
+            }
+        }
+        bail!("vault changes: more than 50 pages")
     }
 
     /// All direct children (files and folders) of a drive folder (None = root), paged.
@@ -1614,6 +1723,44 @@ mod guard_tests {
             assert!(refuse_protected("delete", &[6, i], Some(&g)).is_err(), "{i}");
         }
         assert!(refuse_protected("delete", &[5, 6, 20, 21], Some(&g)).is_ok());
+    }
+
+    /// 429s lower the rate step by step down to a floor; quiet minutes bring it back.
+    #[test]
+    fn the_rate_adapts_to_429s() {
+        let mut l = Limiter::new(6000);
+        for _ in 0..20 {
+            l.slow_down();
+        }
+        assert_eq!(l.per_min, 1500, "never below a quarter");
+        let mut t = Instant::now();
+        l.recover(t);
+        assert_eq!(l.per_min, 1500, "not within the same minute");
+        for _ in 0..10 {
+            t += Duration::from_secs(61);
+            l.recover(t);
+        }
+        assert_eq!(l.per_min, 6000, "back to the configured rate, not above");
+        let mut small = Limiter::new(20);
+        small.slow_down();
+        assert_eq!(small.per_min, 15);
+        small.slow_down();
+        assert_eq!(small.per_min, 11);
+        small.slow_down();
+        assert_eq!(small.per_min, 10, "at least 10 a minute");
+    }
+
+    /// Change events of a backup datastore writing inside a protected folder don't count as changes;
+    /// anything that leaves it or happens outside does.
+    #[test]
+    fn change_events_inside_protected_folders_are_ignored() {
+        note_protected(&[e(-11, "backups", None), e(-12, "datastore", Some(-11)), e(-13, ".chunks", Some(-12)), e(-14, "photos", None)]);
+        assert!(only_protected(Some(-13), None), "a new chunk in a protected folder");
+        assert!(only_protected(Some(-12), Some(-13)), "moved within the protected folder");
+        assert!(!only_protected(Some(-13), Some(-14)), "moved out of it");
+        assert!(!only_protected(Some(-11), None), "next to the protected folder, not inside");
+        assert!(!only_protected(Some(-14), None), "elsewhere");
+        assert!(!only_protected(None, None), "no folder given");
     }
 
     /// Every changing call refuses before it sends anything (the client has no valid account here,

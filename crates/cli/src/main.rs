@@ -255,7 +255,9 @@ async fn main() -> Result<()> {
             .await?;
         }
         Cmd::AcceptMissing => {
-            std::fs::write(auth::data_dir()?.join("accept-missing"), b"")?;
+            // the app goes by the file's time: set it, since rewriting an empty file doesn't change it
+            let f = std::fs::File::create(auth::data_dir()?.join("accept-missing"))?;
+            f.set_modified(std::time::SystemTime::now())?;
             println!("If OpenDrime has reported missing items, it accepts exactly those at its next refresh. This is valid for 30 minutes and not for a later report.");
         }
         Cmd::Whoami => {

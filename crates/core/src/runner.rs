@@ -142,6 +142,9 @@ pub async fn start(cfg: Config) -> Result<Session> {
     Ok(main)
 }
 
+/// Seconds between asking Drime what changed (the full listing runs only when something did).
+const CHECK_SECS: u64 = 15;
+
 /// Engine + cloud-files connection + watcher + refresh loop for one sync root.
 fn start_root(root: PathBuf, api: api::Client, vault: Option<engine::VaultCtx>, cfg: Config, interval: u64) -> Result<Session> {
     let eng = engine::Engine::new(root.clone(), api, vault, cfg);
@@ -183,7 +186,11 @@ fn start_root(root: PathBuf, api: api::Client, vault: Option<engine::VaultCtx>, 
             }
         };
         let mut tick = tokio::time::interval(Duration::from_secs(2));
+        // Drime is asked what changed this often (a request or two); the full listing runs only when
+        // something did, when asked for (`refresh_now`), or every half hour
+        let interval = interval.min(CHECK_SECS);
         let mut next_refresh = tokio::time::Instant::now() + Duration::from_secs(interval);
+        let mut full = false;
         let mut next_policy = tokio::time::Instant::now();
         let mut auto_paused = false;
         // a refresh of a big Drime takes a minute or more: it runs next to the uploads
@@ -213,12 +220,14 @@ fn start_root(root: PathBuf, api: api::Client, vault: Option<engine::VaultCtx>, 
                     e.process_pending().await;
                     if refreshing.is_none() && tokio::time::Instant::now() >= next_refresh {
                         let e = e.clone();
+                        let full = std::mem::take(&mut full);
                         refreshing = Some(tokio::spawn(async move {
-                            let _ = e.refresh().await;
+                            let _ = if full { e.refresh().await } else { e.refresh_if_changed().await };
                         }));
                     }
                 }
                 _ = rn.notified() => {
+                    full = true;
                     if refreshing.is_some() {
                         again = true; // what changed may have missed the listing under way
                     } else {

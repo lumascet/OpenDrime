@@ -26,6 +26,25 @@ use windows::Win32::Storage::CloudFilters::*;
 pub const DRIVE_DIR: &str = "Drive";
 pub const VAULT_DIR: &str = "Vault";
 
+/// A full listing at least this often, even when Drime's change feeds report nothing (safety net)
+const FULL_EVERY: Duration = Duration::from_secs(30 * 60);
+/// state.json is saved at most this often between full listings
+const STATE_SAVE_EVERY: Duration = Duration::from_secs(30);
+/// Pages of Drime's change feed read per check (500 events each) before a full listing is cheaper
+const CHANGE_PAGES: usize = 20;
+
+/// Where Drime's change feeds stood at the last full listing: the next checks only ask what changed
+/// since then, and the full listing runs only when something did.
+#[derive(Clone, Debug)]
+struct ChangeMarks {
+    /// Drive: the sync/tree listing's sn (the change feed's position)
+    drive_sn: Option<i64>,
+    /// Vault: the time to ask for changes from (ISO-8601 UTC)
+    vault_since: Option<String>,
+    /// when the last full listing was applied
+    full_at: Instant,
+}
+
 const HYDRATE_WINDOW: u64 = 8 * 1024 * 1024;
 /// fetched beyond what Windows asked for, so sequential reads keep every connection busy
 const READ_AHEAD: u64 = 256 * 1024 * 1024;
@@ -159,6 +178,8 @@ pub struct Node {
 pub struct Index {
     pub nodes: HashMap<Id, Node>,
     pub by_path: HashMap<String, Id>,
+    /// counts the changes made to it, so a save can tell whether state.json is behind
+    pub changes: u64,
 }
 
 fn key(p: &Path) -> String {
@@ -167,6 +188,7 @@ fn key(p: &Path) -> String {
 
 impl Index {
     fn insert(&mut self, id: Id, n: Node) {
+        self.changes += 1;
         self.by_path.insert(key(&n.rel), id);
         self.nodes.insert(id, n);
     }
@@ -174,6 +196,7 @@ impl Index {
     /// Re-root a node (and its subtree) after a local rename/move.
     fn move_node(&mut self, id: Id, new_rel: PathBuf, new_name: String, new_parent: Option<i64>) {
         let Some(old) = self.nodes.get(&id).map(|n| n.rel.clone()) else { return };
+        self.changes += 1;
         let affected: Vec<Id> = self
             .nodes
             .iter()
@@ -195,6 +218,7 @@ impl Index {
 
     fn remove_subtree(&mut self, id: Id) {
         let Some(old) = self.nodes.get(&id).map(|n| n.rel.clone()) else { return };
+        self.changes += 1;
         let gone: Vec<Id> = self
             .nodes
             .iter()
@@ -227,6 +251,12 @@ pub struct Engine {
     pub storage: Mutex<(u64, u64, u64)>,
     /// account-wide (used, plan) bytes from Drime
     pub account: Mutex<(u64, u64)>,
+    /// change-feed positions of the last applied full listing (None: list everything next time)
+    marks: Mutex<Option<ChangeMarks>>,
+    /// change-feed positions taken by the listing under way, applied with it
+    listing_marks: Mutex<(Option<i64>, Option<String>)>,
+    /// the index's change count as of the last save of state.json, and when that was
+    saved: Mutex<(u64, Instant)>,
     pub api: Client,
     pub rt: Handle,
     pub index: Mutex<Index>,
@@ -348,6 +378,9 @@ impl Engine {
             indexed: AtomicBool::new(false),
             storage: Mutex::new((0, 0, 0)),
             account: Mutex::new((0, 0)),
+            marks: Mutex::new(None),
+            listing_marks: Mutex::new((None, None)),
+            saved: Mutex::new((0, Instant::now())),
             api,
             rt: Handle::current(),
             index: Mutex::new(Index::default()),
@@ -409,6 +442,7 @@ impl Engine {
     fn save_state(&self) {
         let Some(p) = self.state_path() else { return };
         let idx = self.index.lock();
+        let changes = idx.changes;
         let missing = self.no_placeholder.lock().clone();
         let paths: serde_json::Map<String, serde_json::Value> = idx
             .nodes
@@ -430,8 +464,19 @@ impl Engine {
             .collect();
         let doc = serde_json::json!({ "root": self.root.to_string_lossy(), "saved": crate::events::now_ms(), "paths": paths, "fp": fp, "tags": tags });
         let tmp = p.with_extension("tmp");
-        if std::fs::write(&tmp, serde_json::to_vec(&doc).unwrap_or_default()).is_ok() {
-            let _ = std::fs::rename(&tmp, &p);
+        if std::fs::write(&tmp, serde_json::to_vec(&doc).unwrap_or_default()).is_ok() && std::fs::rename(&tmp, &p).is_ok() {
+            *self.saved.lock() = (changes, Instant::now());
+        }
+    }
+
+    /// Uploads, renames and deletes made here change the index between full listings: keep
+    /// state.json up to date with them (at most every half minute), since after a restart it is what
+    /// tells changes made here while OpenDrime was closed from changes made on Drime.
+    fn save_state_if_behind(&self) {
+        let changes = self.index.lock().changes;
+        let (saved, at) = *self.saved.lock();
+        if changes != saved && at.elapsed() >= STATE_SAVE_EVERY {
+            self.save_state();
         }
     }
 
@@ -615,6 +660,9 @@ impl Engine {
             }
             Ok::<_, anyhow::Error>(Some(self.api.sync_tree(self.api.workspace).await?))
         };
+        // Vault changes from here on are asked for later; a few minutes of overlap only means entries
+        // that are already known, and those are recognised as such
+        let vault_since = crate::backup::iso(crate::events::now_ms() as i64 - 5 * 60 * 1000);
         let vault = async {
             match &self.vault {
                 Some(v) => Ok::<_, anyhow::Error>(Some(self.api.vault_index(v.id).await?)),
@@ -622,6 +670,7 @@ impl Engine {
             }
         };
         let (drive, vault) = tokio::try_join!(drive, vault)?;
+        *self.listing_marks.lock() = (drive.as_ref().map(|(_, sn)| *sn).filter(|sn| *sn > 0), vault.as_ref().map(|_| vault_since));
         if let Some((drive, sn)) = drive {
             debug!("sync/tree: {} entries, sn {sn}", drive.len());
             self.add_area(&mut idx, Area::Drive, drive, |e| Ok((e.name.clone(), e.file_size)));
@@ -722,10 +771,13 @@ impl Engine {
             return Ok(());
         }
         self.bus.set_status(Status::Syncing);
+        *self.listing_marks.lock() = (None, None);
         let r = self.refresh_inner().await;
         match &r {
             Ok(()) => {
                 self.indexed.store(true, Ordering::Relaxed);
+                let (drive_sn, vault_since) = std::mem::take(&mut *self.listing_marks.lock());
+                *self.marks.lock() = Some(ChangeMarks { drive_sn, vault_since, full_at: Instant::now() });
                 let root = self.root.clone();
                 let local = tokio::task::spawn_blocking(move || local_bytes(&root)).await.unwrap_or(0);
                 let total: u64 = self.index.lock().nodes.values().filter(|n| !n.entry.is_folder()).map(|n| n.size).sum();
@@ -749,6 +801,88 @@ impl Engine {
             }
         }
         r
+    }
+
+    /// Refresh only if Drime reports a change since the last full listing (its change feeds are a
+    /// request or two; the full listing is ~150 and a pass over every placeholder). Falls back to the
+    /// full refresh when the feeds can't answer, every FULL_EVERY, and while a listing is held.
+    pub async fn refresh_if_changed(self: &Arc<Self>) -> Result<()> {
+        if self.paused.load(Ordering::Relaxed) {
+            return self.refresh().await;
+        }
+        match self.remote_changed().await {
+            Ok(false) => {
+                self.save_state_if_behind();
+                // nothing to apply: only say that it was checked
+                let now = crate::events::now_ms();
+                let (local, total) = {
+                    let mut st = self.storage.lock();
+                    st.2 = now;
+                    (st.0, st.1)
+                };
+                let (account_used, account_total) = *self.account.lock();
+                let (files, folders, vault_files) = self.stats();
+                let _ = self.bus.tx.send(crate::events::Event::Stats {
+                    files, folders, vault_files, local_bytes: local, total_bytes: total, last_sync: now, account_used, account_total,
+                });
+                if matches!(self.bus.status(), Status::Offline(_) | Status::Error(_)) {
+                    self.bus.set_status(if self.pending_count() == 0 { Status::UpToDate } else { Status::Syncing });
+                }
+                Ok(())
+            }
+            Ok(true) => self.refresh().await,
+            Err(e) => {
+                debug!("change check failed, listing everything: {e:#}");
+                self.refresh().await
+            }
+        }
+    }
+
+    /// Did anything change on Drime since the last full listing? Moves the feed positions on if not.
+    async fn remote_changed(&self) -> Result<bool> {
+        let Some(mut m) = self.marks.lock().clone() else { return Ok(true) };
+        if m.full_at.elapsed() > FULL_EVERY || !self.loss_holds.lock().is_empty() {
+            return Ok(true);
+        }
+        if self.config.read().sync_drive {
+            let Some(sn) = m.drive_sn else { return Ok(true) };
+            let (changed, next) = self.api.drive_changed_since(self.api.workspace, sn, CHANGE_PAGES).await?;
+            if changed {
+                debug!("the Drive changed on Drime since sn {sn}");
+                return Ok(true);
+            }
+            m.drive_sn = Some(next);
+        }
+        if let Some(v) = &self.vault {
+            let Some(since) = m.vault_since.clone() else { return Ok(true) };
+            let (entries, gone, cursor) = self.api.vault_changes(v.id, &since).await?;
+            let changed = {
+                let idx = self.index.lock();
+                let known = |id: i64| idx.nodes.get(&Id { area: Area::Vault, id });
+                // the window overlaps the last listing: what is already as listed is no change
+                gone.iter().any(|i| known(*i).is_some())
+                    || entries.iter().any(|e| match known(e.id) {
+                        Some(n) => {
+                            e.deleted_at.is_some() || n.entry.updated_at != e.updated_at || n.entry.parent_id != e.parent_id
+                                || n.entry.name != e.name || n.entry.file_size != e.file_size
+                        }
+                        None => e.deleted_at.is_none(),
+                    })
+            };
+            if changed {
+                debug!("the Vault changed on Drime since {since}");
+                return Ok(true);
+            }
+            // Drime's own clock, a minute back (its advice for the overlap)
+            let t = crate::cf::filetime(Some(&cursor));
+            m.vault_since = Some(if t > 0 { crate::backup::iso(t / 10_000 - 11_644_473_600_000 - 60_000) } else { since });
+        }
+        let mut cur = self.marks.lock();
+        // a full listing that finished meanwhile has newer positions
+        if cur.as_ref().is_some_and(|c| c.full_at == m.full_at) {
+            *cur = Some(m);
+        }
+        Ok(false)
     }
 
     /// Everything that should be on Drime: the index, and until a first refresh has worked also what
@@ -791,6 +925,12 @@ impl Engine {
             let ids: Vec<Id> = known.iter().copied().filter(|i| i.area == area && recent.get(i) != Some(&true) && !hidden(i)).collect();
             let gone: HashSet<Id> = ids.iter().copied().filter(|i| !fresh.nodes.contains_key(i)).collect();
             if !listed || !suspicious_loss(ids.len(), gone.len()) {
+                continue;
+            }
+            // what is no longer on this PC can't be lost here by applying the listing (deleted here,
+            // e.g. just before OpenDrime was closed, so the last run's list still has it)
+            let gone: HashSet<Id> = gone.into_iter().filter(|i| self.still_here(i)).collect();
+            if !suspicious_loss(ids.len(), gone.len()) {
                 continue;
             }
             let mut holds = self.loss_holds.lock();
@@ -848,6 +988,13 @@ impl Engine {
                 Err(e) => debug!("offline move of {} still waits: {e:#}", rel.display()),
             }
         }
+    }
+
+    /// Is this item (as the index or the last run knew it) still on this PC? Unknown: assumed so.
+    fn still_here(&self, i: &Id) -> bool {
+        let rel = self.index.lock().nodes.get(i).map(|n| n.rel.clone())
+            .or_else(|| self.last_known.lock().as_ref().and_then(|l| l.get(i)).map(PathBuf::from));
+        rel.is_none_or(|r| std::fs::symlink_metadata(self.abs(&r)).is_ok())
     }
 
     /// The folders most of the missing items are in, for the message.
