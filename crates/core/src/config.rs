@@ -71,6 +71,26 @@ pub struct WorkspaceSync {
 /// Where the update check looks for releases unless the settings name another repository.
 pub const DEFAULT_UPDATE_REPO: &str = "lumascet/OpenDrime";
 
+/// Name of the sync folder of a new installation.
+pub const FOLDER: &str = "Drime";
+
+/// Where a new installation syncs to: "Drime" in the user's folder. Drime's own app uses that folder too
+/// (with "Drime" and "Vault" in it): never sync into its files, take "OpenDrime" then. The folder that
+/// versions up to 0.2.0 made ("DrimeOD") stays in use.
+fn default_root(home: &Path) -> PathBuf {
+    let ours = |p: &Path| p.join("Drive").is_dir() && !p.join("Drime").exists();
+    let old = home.join("DrimeOD");
+    if ours(&old) {
+        return old;
+    }
+    let p = home.join(FOLDER);
+    let free = match std::fs::read_dir(&p) {
+        Ok(mut d) => d.next().is_none(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    if free || ours(&p) { p } else { home.join("OpenDrime") }
+}
+
 impl Config {
     /// The repository the update check uses.
     pub fn update_source(&self) -> String {
@@ -81,7 +101,7 @@ impl Config {
     /// Local folder of a synced team workspace: "<sync folder> - <name>" next to it.
     pub fn workspace_root(&self, name: &str) -> PathBuf {
         let clean: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || (c as u32) < 32 { '_' } else { c }).collect();
-        let base = self.root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "DrimeOD".into());
+        let base = self.root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| FOLDER.into());
         self.root.with_file_name(format!("{base} - {}", clean.trim()))
     }
 }
@@ -106,7 +126,7 @@ pub struct BackupJob {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            root: PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("DrimeOD"),
+            root: default_root(&PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default())),
             excluded: vec![],
             protected: vec![],
             confirm_delete_files: 100,
@@ -203,6 +223,16 @@ impl Config {
                 Config { damaged: true, ..Config::default() }
             }
         }
+    }
+
+    /// Load the settings, and write them down if there are none yet: from then on the sync folder is the
+    /// one chosen now, whatever else appears next to it.
+    pub fn load_or_create() -> Result<Config> {
+        let c = Config::load();
+        if !c.damaged && read_config(&path()?)?.is_none() {
+            c.save()?;
+        }
+        Ok(c)
     }
 
     pub fn save(&self) -> Result<()> {
@@ -349,6 +379,24 @@ mod tests {
         assert!(read_config(&p).is_err(), "lost file, copy still there");
         assert!(Config { damaged: true, ..Config::default() }.save().is_err());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_folder_of_a_new_installation() {
+        let h = std::env::temp_dir().join(format!("od-root-test-{}", std::process::id()));
+        std::fs::create_dir_all(&h).unwrap();
+        assert_eq!(default_root(&h), h.join("Drime"));
+        std::fs::create_dir_all(h.join("Drime")).unwrap();
+        assert_eq!(default_root(&h), h.join("Drime"), "empty");
+        std::fs::create_dir_all(h.join("Drime\\Vault")).unwrap();
+        assert_eq!(default_root(&h), h.join("OpenDrime"), "somebody else's");
+        std::fs::create_dir_all(h.join("Drime\\Drive")).unwrap();
+        assert_eq!(default_root(&h), h.join("Drime"), "ours, from before");
+        std::fs::create_dir_all(h.join("Drime\\Drime")).unwrap();
+        assert_eq!(default_root(&h), h.join("OpenDrime"), "of Drime's own app");
+        std::fs::create_dir_all(h.join("DrimeOD\\Drive")).unwrap();
+        assert_eq!(default_root(&h), h.join("DrimeOD"), "an older version's");
+        std::fs::remove_dir_all(&h).unwrap();
     }
 
     #[test]

@@ -30,7 +30,7 @@ enum Cmd {
     VaultLock,
     /// Run the sync client
     Run {
-        /// sync root folder (default from config.json: %USERPROFILE%\DrimeOD)
+        /// sync root folder (default from config.json: %USERPROFILE%\Drime)
         #[arg(long)]
         root: Option<PathBuf>,
         /// seconds between remote refreshes
@@ -203,7 +203,7 @@ enum RemoteOp {
 }
 
 fn default_root() -> PathBuf {
-    PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("DrimeOD")
+    config::Config::load().root
 }
 
 use runner::{client, load_vault};
@@ -379,7 +379,7 @@ async fn main() -> Result<()> {
         }
         Cmd::Selftest => tokio::task::spawn_blocking(selftest::run).await??,
         Cmd::Run { root, interval, rate } => {
-            let mut cfg = config::Config::load();
+            let mut cfg = config::Config::load_or_create()?;
             if let Some(r) = root { cfg.root = r; }
             if let Some(i) = interval { cfg.interval = i; }
             if let Some(r) = rate { cfg.rate = r; }

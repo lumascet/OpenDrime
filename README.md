@@ -28,8 +28,9 @@ the way the web app does. The protocol notes are in [docs/PROTOCOL.md](docs/PROT
 ## Features
 
 **Sync**
-- `%USERPROFILE%\DrimeOD\Drive` and `...\Vault` are online-only placeholders until a file is
-  opened. Use *Always keep on this device* or *Free up space* from Explorer's context menu, or
+- The sync folder is `%USERPROFILE%\Drime` (`OpenDrime` if Drime's own app already uses that
+  one); it can be changed in Settings. In it, `Drive` and `Vault` hold online-only placeholders
+  until a file is opened. Use *Always keep on this device* or *Free up space* from Explorer's context menu, or
   `attrib +P` / `attrib +U`.
 - Vault files are decrypted on the fly while they download and encrypted before they upload. The
   format is compatible with Drime's own apps.

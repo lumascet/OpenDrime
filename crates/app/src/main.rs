@@ -44,7 +44,7 @@ async fn start_session(app: &AppHandle) -> anyhow::Result<()> {
     if let Some(s) = guard.take() {
         s.stop().await;
     }
-    let cfg = Config::load();
+    let cfg = Config::load_or_create()?;
     // account + vault metadata (best effort)
     if let Ok(c) = runner::client(60) {
         match c.me().await {
@@ -941,10 +941,10 @@ async fn pick_folder(app: AppHandle) -> Res<Option<String>> {
         let pb = PathBuf::from(&p);
         // picking an existing folder means "put the sync folder inside it" unless it is empty
         let empty = std::fs::read_dir(&pb).map(|mut r| r.next().is_none()).unwrap_or(true);
-        if empty || pb.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("DrimeOD")).unwrap_or(false) {
+        if empty || pb == Config::load().root {
             p
         } else {
-            pb.join("DrimeOD").to_string_lossy().to_string()
+            pb.join(drime_od::config::FOLDER).to_string_lossy().to_string()
         }
     }))
 }
