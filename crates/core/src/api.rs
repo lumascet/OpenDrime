@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use crate::auth::{self, Tokens};
 use anyhow::{anyhow, bail, Context, Result};
+use crate::upload::{Data, FileSource, Pieces};
 use bytes::Bytes;
 use reqwest::{header, Method, RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
@@ -19,6 +20,8 @@ pub const API: &str = "https://app.drime.cloud/api/v1";
 pub const API: &str = "http://127.0.0.1:9/api/v1";
 pub const SMALL_UPLOAD_MAX: u64 = 5 * 1024 * 1024;
 pub const PART_SIZE: u64 = 5 * 1024 * 1024;
+/// S3 takes at most this many parts per file
+const MAX_PARTS: u64 = 10_000;
 
 /// Transfer tuning, adjustable at runtime (config / `drime-od bench`).
 pub struct Tuning {
@@ -605,10 +608,12 @@ impl Client {
     /// Upload one file into a backup root; `rel` is its path inside the backed-up folder
     /// ('/'-separated, including the file name): Drime creates the folders.
     #[allow(clippy::too_many_arguments)]
-    pub async fn upload_backup(&self, root: i64, device: i64, backup: i64, rel: &str, data: Bytes, mtime_ms: i64) -> Result<Entry> {
+    pub async fn upload_backup(&self, root: i64, device: i64, backup: i64, rel: &str, data: impl Into<Data>, mtime_ms: i64) -> Result<Entry> {
+        let data = data.into();
         // `root` is the folder the file goes into (the backup root or a folder inside it)
         let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
-        if (data.len() as u64) <= SMALL_UPLOAD_MAX {
+        if data.len() <= SMALL_UPLOAD_MAX {
+            let data = data.bytes().await?;
             let url = format!("{API}/uploads");
             crate::netpolicy::up(data.len()).await;
             let res = self
@@ -634,7 +639,7 @@ impl Client {
         let ext = std::path::Path::new(&name).extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
         let meta = json!({ "workspaceId": 0, "parentId": root, "relativePath": "", "deviceBackupId": backup, "sourceDeviceId": device,
                            "backupRelativePath": rel, "backup": 1, "backupReadOnly": 1, "lastModified": mtime_ms });
-        self.multipart(meta, &name, &ext, "application/octet-stream", data, None).await
+        self.multipart(meta, &name, &ext, "application/octet-stream", data.pieces()?, None).await
     }
 
     /// Account storage (bytes used, bytes in the plan) from users/me — covers everything on the
@@ -1117,9 +1122,11 @@ impl Client {
     }
 
     /// Upload plain bytes into the drive (small: POST uploads, large: S3 multipart).
-    pub async fn upload(&self, parent: Option<i64>, name: &str, data: Bytes) -> Result<Entry> {
+    pub async fn upload(&self, parent: Option<i64>, name: &str, data: impl Into<Data>) -> Result<Entry> {
+        let data = data.into();
         self.check_target("upload", parent, false).await?;
-        if (data.len() as u64) <= SMALL_UPLOAD_MAX {
+        if data.len() <= SMALL_UPLOAD_MAX {
+            let data = data.bytes().await?;
             let url = format!("{API}/uploads");
             crate::netpolicy::up(data.len()).await;
             let name = name.to_string();
@@ -1142,15 +1149,16 @@ impl Client {
         }
         let ext = std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
         let meta = json!({ "relativePath": name, "parentId": parent, "workspaceId": self.workspace });
-        self.multipart(meta, name, &ext, "application/octet-stream", data, None).await
+        self.multipart(meta, name, &ext, "application/octet-stream", data.pieces()?, None).await
     }
 
     /// Replace a drive file's content in place (Drime keeps the old content as a version, the entry
     /// id and share links stay). Multipart for every size, like Drime's own desktop client.
-    pub async fn replace_content(&self, id: i64, name: &str, data: Bytes) -> Result<Entry> {
+    pub async fn replace_content(&self, id: i64, name: &str, data: impl Into<Data>) -> Result<Entry> {
+        let data = data.into();
         self.check_unprotected("replace", &[id], false).await?;
         let ext = std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
-        let size = data.len() as u64;
+        let size = data.len();
         // Drime requires the replacement to have the original's MIME type; guess it from the
         // extension, and if Drime names a different original type, retry with that one
         let mut mime = mime_for(name).to_string();
@@ -1174,7 +1182,11 @@ impl Client {
         };
         let key = c["key"].as_str().ok_or_else(|| anyhow!("replace create: no key"))?.to_string();
         let upload_id = c["uploadId"].as_str().ok_or_else(|| anyhow!("replace create: no uploadId"))?.to_string();
-        let parts = match self.multipart_parts(&key, &upload_id, &data).await {
+        let sent = match data.pieces() {
+            Ok(p) => self.multipart_parts(&key, &upload_id, p).await,
+            Err(e) => Err(e),
+        };
+        let parts = match sent {
             Ok(p) => p,
             Err(e) => {
                 let _ = self.json("multipart abort", false, Method::POST, "s3/multipart/abort", &[], Some(json!({ "key": key, "uploadId": upload_id }))).await;
@@ -1196,9 +1208,21 @@ impl Client {
         self.json("versions", true, Method::GET, &format!("file-versions/{entry}"), &[], None).await
     }
 
-    pub async fn version_download(&self, version: i64) -> Result<Bytes> {
+    /// Download an old version into `f`, as it arrives (it can be larger than the memory).
+    pub async fn version_download(&self, version: i64, f: &mut std::fs::File) -> Result<()> {
+        use std::io::Write;
         let url = format!("{API}/file-versions/{version}/download");
-        Ok(self.send("version download", true, |h| h.get(&url).timeout(Duration::from_secs(600))).await?.bytes().await?)
+        let mut res = self.send("version download", true, |h| h.get(&url).timeout(Duration::from_secs(4 * 3600))).await?;
+        let (expected, mut got) = (res.content_length(), 0u64);
+        while let Some(b) = res.chunk().await.context("version download")? {
+            f.write_all(&b)?;
+            got += b.len() as u64;
+            crate::netpolicy::down(b.len()).await;
+        }
+        if expected.is_some_and(|e| e != got) {
+            bail!("version download: got {got} bytes, expected {}", expected.unwrap_or(0));
+        }
+        Ok(())
     }
 
     pub async fn version_revert(&self, version: i64) -> Result<Value> {
@@ -1295,6 +1319,52 @@ impl Client {
         serde_json::from_value(v.get("fileEntry").cloned().unwrap_or(v)).context("vault replace response")
     }
 
+    /// Like `replace_vault` for a file of any size, encrypted while it is sent. Returns the entry and
+    /// its new wrapped key.
+    pub async fn replace_vault_file(&self, id: i64, src: &FileSource, keys: &crate::crypto::VaultKeys) -> Result<(Entry, String)> {
+        let url = format!("{API}/vault/entries/{id}/replace-content");
+        let report = UPLOAD_PROGRESS.try_with(|p| p.clone()).ok();
+        let wrapped = parking_lot::Mutex::new(String::new());
+        let timeout = Duration::from_secs(900 + src.len() / 1_000_000);
+        let res = self
+            .send("vault replace", false, |h| {
+                // each attempt has its own key: the same nonces never encrypt two contents
+                let key = crate::crypto::random_key();
+                let w = keys.wrap_file_key(&key);
+                *wrapped.lock() = w.clone();
+                let report = report.clone();
+                let len = crate::crypto::encrypted_size(src.len());
+                let body = futures_util::stream::try_unfold((Some(src.pieces(Some(key))), report), |(p, report)| async move {
+                    let Some(p) = p else { return Ok(None) };
+                    let p = p?;
+                    if p.is_empty() {
+                        return Ok::<_, anyhow::Error>(None);
+                    }
+                    let (piece, p) = p.take(1024 * 1024).await?;
+                    crate::netpolicy::up(piece.len()).await;
+                    if let Some(f) = &report {
+                        f(piece.len() as u64);
+                    }
+                    Ok(Some((piece, (Some(Ok(p)), report))))
+                });
+                let part = reqwest::multipart::Part::stream_with_length(reqwest::Body::wrap_stream(body), len).file_name("blob").mime_str("application/octet-stream").unwrap();
+                h.post(&url).multipart(reqwest::multipart::Form::new().part("file", part).text("wrappedFileKey", w)).timeout(timeout)
+            })
+            .await?;
+        let v: Value = res.json().await?;
+        let e = serde_json::from_value(v.get("fileEntry").cloned().unwrap_or(v)).context("vault replace response")?;
+        Ok((e, wrapped.into_inner()))
+    }
+
+    /// Upload a new vault file of any size, encrypted piece by piece while it is sent. Returns the
+    /// entry and its wrapped key.
+    pub async fn upload_vault_file(&self, vault: i64, workspace: Option<i64>, parent: Option<i64>, enc_name: &str, src: &FileSource, keys: &crate::crypto::VaultKeys) -> Result<(Entry, String)> {
+        let key = crate::crypto::random_key();
+        let wrapped = keys.wrap_file_key(&key);
+        let e = self.vault_multipart(vault, workspace, parent, enc_name, &wrapped, src.pieces(Some(key))?).await?;
+        Ok((e, wrapped))
+    }
+
     /// Upload already-encrypted bytes into a vault. Small files share batch requests (see
     /// ENTRIES_IN_FLIGHT); if Drime refuses those, multipart still works.
     pub async fn upload_vault(&self, vault: i64, workspace: Option<i64>, parent: Option<i64>, enc_name: &str, wrapped_key: &str, data: Bytes) -> Result<Entry> {
@@ -1313,6 +1383,10 @@ impl Client {
 
     /// The multipart flow for every size (large files; also for comparisons).
     pub async fn upload_vault_multipart(&self, vault: i64, workspace: Option<i64>, parent: Option<i64>, enc_name: &str, wrapped_key: &str, data: Bytes) -> Result<Entry> {
+        self.vault_multipart(vault, workspace, parent, enc_name, wrapped_key, Pieces::Mem(data)).await
+    }
+
+    async fn vault_multipart(&self, vault: i64, workspace: Option<i64>, parent: Option<i64>, enc_name: &str, wrapped_key: &str, data: Pieces) -> Result<Entry> {
         // same metadata Drime's web vault uploader sends (camelCase isEncrypted, the vault's workspace)
         let meta = json!({ "vaultId": vault, "isEncrypted": 1, "workspaceId": workspace, "parentId": parent, "relativePath": null });
         let (t0, n) = (Instant::now(), data.len());
@@ -1506,8 +1580,8 @@ impl Client {
         self.json("s3 entries", false, Method::POST, "s3/entries", &[], Some(entry)).await
     }
 
-    async fn multipart(&self, meta: Value, name: &str, ext: &str, mime: &str, data: Bytes, wrapped_key: Option<&str>) -> Result<Entry> {
-        let size = data.len() as u64;
+    async fn multipart(&self, meta: Value, name: &str, ext: &str, mime: &str, data: Pieces, wrapped_key: Option<&str>) -> Result<Entry> {
+        let size = data.len();
         let mut create = meta.clone();
         create["filename"] = json!(name);
         create["mime"] = json!(mime);
@@ -1516,7 +1590,7 @@ impl Client {
         let c = self.json("multipart create", false, Method::POST, "s3/multipart/create", &[], Some(create)).await?;
         let key = c["key"].as_str().ok_or_else(|| anyhow!("multipart create: no key"))?.to_string();
         let upload_id = c["uploadId"].as_str().ok_or_else(|| anyhow!("multipart create: no uploadId"))?.to_string();
-        let res = self.multipart_parts(&key, &upload_id, &data).await;
+        let res = self.multipart_parts(&key, &upload_id, data).await;
         let parts = match res {
             Ok(p) => p,
             Err(e) => {
@@ -1540,34 +1614,66 @@ impl Client {
         serde_json::from_value(v.get("fileEntry").cloned().unwrap_or(v)).context("s3/entries response")
     }
 
-    async fn multipart_parts(&self, key: &str, upload_id: &str, data: &Bytes) -> Result<Vec<Value>> {
-        let part = self.tuning.part_size.load(std::sync::atomic::Ordering::Relaxed).max(PART_SIZE);
+    /// Send the content as parts, several at a time. A part is read (and encrypted) only when its turn
+    /// comes, so a file needs memory for the parts under way, whatever its size.
+    async fn multipart_parts(&self, key: &str, upload_id: &str, data: Pieces) -> Result<Vec<Value>> {
+        const MIB: u64 = 1024 * 1024;
+        let total = data.len();
+        let part = self.tuning.part_size.load(std::sync::atomic::Ordering::Relaxed).max(PART_SIZE).max(total.div_ceil(MAX_PARTS).div_ceil(MIB) * MIB);
         let par = self.tuning.upload_parallel.load(std::sync::atomic::Ordering::Relaxed).max(1);
-        let count = (data.len() as u64).div_ceil(part).max(1);
-        let numbers: Vec<u64> = (1..=count).collect();
-        let mut urls = std::collections::HashMap::new();
-        for chunk in numbers.chunks(100) {
-            let v = self.json("sign parts", true, Method::POST, "s3/multipart/batch-sign-part-urls", &[],
-                Some(json!({ "key": key, "uploadId": upload_id, "partNumbers": chunk }))).await?;
-            for u in v["urls"].as_array().cloned().unwrap_or_default() {
-                urls.insert(u["partNumber"].as_u64().unwrap_or(0), u["url"].as_str().unwrap_or("").to_string());
+        let count = total.div_ceil(part).max(1);
+        let mut parts: Vec<Value> = vec![];
+        let mut done = |r: std::result::Result<Result<(Value, u64)>, tokio::task::JoinError>| -> Result<()> {
+            let (p, n) = r??;
+            report_upload_progress(n);
+            parts.push(p);
+            Ok(())
+        };
+        let mut urls = std::collections::HashMap::<u64, String>::new();
+        let mut data = data;
+        // the parts run on their own, so they go on while the next one is read; dropped (on an error)
+        // they end
+        let mut running = tokio::task::JoinSet::new();
+        for pn in 1..=count {
+            while running.len() >= par {
+                running.join_next().await.map(&mut done).transpose()?;
             }
+            while let Some(r) = running.try_join_next() {
+                done(r)?;
+            }
+            crate::upload::gate().await?;
+            let mem = crate::upload::memory(part.min(total)).await?;
+            // signed as they are needed: links for a whole large file would expire before their turn
+            if !urls.contains_key(&pn) {
+                urls = self.sign_parts(key, upload_id, (pn..=count).take(100).collect()).await?;
+            }
+            let url = urls.remove(&pn).ok_or_else(|| anyhow!("part {pn} not signed"))?;
+            let (body, rest) = data.take(part as usize).await?;
+            data = rest;
+            let (c, key, upload_id) = (self.clone(), key.to_string(), upload_id.to_string());
+            running.spawn(async move {
+                let n = body.len() as u64;
+                let r = c.put_part(&key, &upload_id, pn, url, body).await;
+                drop(mem);
+                r.map(|p| (p, n))
+            });
         }
-        use futures_util::stream::{self, StreamExt, TryStreamExt};
-        let jobs = numbers.into_iter().map(|pn| {
-            let a = ((pn - 1) * part) as usize;
-            let b = (pn * part).min(data.len() as u64) as usize;
-            let body = data.slice(a..b);
-            let url = urls.get(&pn).cloned();
-            async move { self.put_part(pn, url, body).await }
-        });
-        let mut parts: Vec<Value> = stream::iter(jobs).buffer_unordered(par).try_collect().await?;
+        while let Some(r) = running.join_next().await {
+            done(r)?;
+        }
         parts.sort_by_key(|p| p["PartNumber"].as_u64().unwrap_or(0));
         Ok(parts)
     }
 
-    async fn put_part(&self, pn: u64, url: Option<String>, body: Bytes) -> Result<Value> {
-        let url = url.ok_or_else(|| anyhow!("part {pn} not signed"))?;
+    async fn sign_parts(&self, key: &str, upload_id: &str, numbers: Vec<u64>) -> Result<std::collections::HashMap<u64, String>> {
+        let v = self.json("sign parts", true, Method::POST, "s3/multipart/batch-sign-part-urls", &[],
+            Some(json!({ "key": key, "uploadId": upload_id, "partNumbers": numbers }))).await?;
+        Ok(v["urls"].as_array().into_iter().flatten()
+            .filter_map(|u| Some((u["partNumber"].as_u64()?, u["url"].as_str()?.to_string())))
+            .collect())
+    }
+
+    async fn put_part(&self, key: &str, upload_id: &str, pn: u64, mut url: String, body: Bytes) -> Result<Value> {
         crate::netpolicy::up(body.len()).await;
         {
             let mut tries = 0;
@@ -1587,6 +1693,13 @@ impl Client {
                         }
                         break if e.starts_with('"') { e } else { format!("\"{e}\"") };
                     }
+                    // the link expired (a long pause, a slow connection): get a new one
+                    Ok(r) if tries < 4 && r.status() == StatusCode::FORBIDDEN => {
+                        warn!("part {pn}: HTTP 403, signing it again");
+                        if let Some(u) = self.sign_parts(key, upload_id, vec![pn]).await?.remove(&pn) {
+                            url = u;
+                        }
+                    }
                     Ok(r) if tries < 4 => warn!("part {pn}: HTTP {}, retrying", r.status()),
                     Err(e) if tries < 4 => warn!("part {pn}: {e}, retrying"),
                     Ok(r) => bail!("part {pn}: HTTP {}", r.status()),
@@ -1594,7 +1707,6 @@ impl Client {
                 }
                 backoff(tries, None).await;
             };
-            report_upload_progress(body.len() as u64);
             Ok(json!({ "PartNumber": pn, "ETag": etag }))
         }
     }

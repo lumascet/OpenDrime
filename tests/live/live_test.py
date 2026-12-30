@@ -6,6 +6,7 @@ Drive/_drime-od-tests (local and on Drime) and is moved to the Drime trash at th
     python tests/live_test.py [--keep] [--only T05,T06]
 """
 import argparse
+import re
 import ctypes
 import hashlib
 import os
@@ -502,10 +503,24 @@ def t32():
 # ------------------------------------------------------------------ runner
 
 def cleanup():
-    print("cleanup: moving Drive/_drime-od-tests to the Drime trash")
+    print(f"cleanup: moving Drive/{LOCAL.name} to the Drime trash")
     if rls(rpath()) is not None:
         cli("remote", "rm", rpath())
-    until(lambda: not LOCAL.exists(), timeout=WAIT, what="local test folder removed")
+    accepted = False
+
+    def gone():
+        nonlocal accepted
+        if not LOCAL.exists():
+            return True
+        # with little else in Drive, the app holds the loss of the whole folder: confirm it, but only
+        # when everything it misses is in the test folder
+        m = re.search(r"(\d+) of \d+ items in Drive suddenly disappeared from Drime's list \(Drive\\" + re.escape(LOCAL.name) + r": (\d+)\)", log_tail(3), re.I)
+        if m and m[1] == m[2] and not accepted:
+            accepted = True
+            cli("accept-missing")
+        return False
+
+    until(gone, timeout=WAIT, what="local test folder removed")
 
 
 def main():

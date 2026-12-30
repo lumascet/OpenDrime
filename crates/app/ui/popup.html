@@ -115,7 +115,10 @@
   .empty h3 { margin: 0 0 4px; font: 650 14px var(--font-display); }
 
   footer { display: flex; gap: 10px; padding: 12px; border-top: 1px solid var(--line-2); background: var(--surface); }
-  footer .btn { flex: 1; height: 40px; }
+  /* side by side with equal widths; below each other when the window is too narrow for both labels */
+  footer { flex-wrap: wrap; flex: none; }
+  footer .btn { flex: 1 1 130px; min-width: 0; height: 40px; padding: 0 10px; overflow: hidden; }
+  footer .btn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
   .menu { position: absolute; right: 18px; top: 52px; min-width: 210px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 5px; z-index: 20; display: none; animation: fadein .12s ease-out; }
   .menu.open { display: block; }
@@ -128,6 +131,12 @@
   .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; }
   .iconbtn.sm { width: 24px; height: 24px; }
   #results { flex: 1; min-height: 0; }
+  /* short windows (small or strongly scaled screens): room for the list first, the buttons always stay */
+  header, .search { flex: none; }
+  @media (max-height: 580px) { #st-store { display: none; } }
+  @media (max-height: 460px) { .quick .tiles, .quick #backup { display: none; } }
+  @media (max-height: 460px) { #main { overflow-y: auto; } #main > * { flex-shrink: 0; } #list { min-height: 110px; } }
+  @media (max-width: 340px) { footer .btn { padding: 0 6px; gap: 5px; } .tabs { padding: 8px 8px 4px; gap: 0; } .tab { padding: 0 9px; } }
 </style>
 </head>
 <body>
@@ -176,7 +185,7 @@ const rate = new Map(); // id -> { bytes, t, bps }
 $('#mark').innerHTML = markSvg;
 $('#b-web').innerHTML = icon('globe');
 $('#b-more').innerHTML = icon('more');
-$('#b-open').innerHTML = icon('folder', 'sm') + 'Open folder';
+$('#b-open').innerHTML = icon('folder', 'sm') + '<span>Open folder</span>';
 
 const active = () => [...acts.values()].filter((a) => !a.done);
 const isXfer = (a) => a.kind === 'download' || a.kind === 'upload' || a.kind === 'pin';
@@ -298,7 +307,7 @@ function statusView() {
       <div class="meter"><i style="width:${pct}%"></i></div>
       <div class="tiny muted here" style="margin-top:6px">Synced here ${fmtBytes(total)} · on this PC <b style="color:var(--ink)">${fmtBytes(local)}</b>, the rest is online-only</div></div>` : '');
   const paused = st === 'paused';
-  setHTML($('#b-pause'), icon(paused ? 'play' : 'pause', 'sm') + (paused ? 'Resume syncing' : 'Pause syncing'));
+  setHTML($('#b-pause'), icon(paused ? 'play' : 'pause', 'sm') + `<span>${paused ? 'Resume syncing' : 'Pause syncing'}</span>`);
   const m = (k, i, t) => setHTML(document.querySelector(`[data-m=${k}]`), icon(i, 'sm') + t);
   m('pause', paused ? 'play' : 'pause', paused ? 'Resume syncing' : 'Pause syncing');
   m('refresh', 'sync', 'Check for changes now');
@@ -534,13 +543,23 @@ document.querySelectorAll('.tab').forEach((t) => (t.onclick = () => {
 }));
 $('#b-open').onclick = () => invoke('open_folder', { sub: null });
 $('#b-web').onclick = () => invoke('open_web');
-$('#b-pause').onclick = () => invoke('set_paused', { paused: state.status?.state !== 'paused' });
+// shown at once: the app can take a moment, and a second click must not undo the first
+let pausing = false;
+async function togglePause() {
+  if (pausing || !state) return;
+  pausing = true;
+  const paused = state.status?.state !== 'paused';
+  state.status = { state: paused ? 'paused' : 'syncing' };
+  statusView();
+  try { await invoke('set_paused', { paused }); } catch (e) { toast(String(e)); load(); } finally { pausing = false; }
+}
+$('#b-pause').onclick = togglePause;
 $('#b-more').onclick = (e) => { e.stopPropagation(); $('#menu').classList.toggle('open'); };
 document.addEventListener('click', () => $('#menu').classList.remove('open'));
 document.querySelectorAll('[data-m]').forEach((b) => (b.onclick = async () => {
   $('#menu').classList.remove('open');
   const k = b.dataset.m;
-  if (k === 'pause') invoke('set_paused', { paused: state.status?.state !== 'paused' });
+  if (k === 'pause') togglePause();
   if (k === 'refresh') { invoke('refresh_now'); toast('Checking Drime for changes…'); }
   if (k === 'free') { const r = await invoke('free_up', { rel: null }); toast(r.files ? `Freed ${fmtBytes(r.bytes)} (${plural(r.files, 'file')})` : 'Nothing to free up'); }
   if (k === 'settings') invoke('open_settings', { section: null });

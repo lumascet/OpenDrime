@@ -12,7 +12,7 @@ use crate::crypto::{self, VaultKeys};
 use crate::events::{Bus, Kind, Status};
 use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::{anyhow, bail, Result};
-use std::os::windows::fs::OpenOptionsExt;
+use crate::upload::Data;
 use bytes::Bytes;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -103,14 +103,9 @@ impl Drop for DlFile {
 // calls + 1 S3 PUT in a row. 2026-11-24: small vault files share batch requests, so many can be under
 // way at once; the API client limits the requests themselves (API_IN_FLIGHT, ENTRIES_IN_FLIGHT)
 const LOCAL_PARALLEL: usize = 192;
-/// files above this are loaded under UPLOAD_MEM_MIB (an upload holds the whole file in memory)
+/// files above this take their share of the upload memory (see upload.rs); above
+/// SMALL_UPLOAD_MAX they are sent piece by piece from the disk
 const BIG_UPLOAD: u64 = 1024 * 1024;
-const UPLOAD_MEM_MIB: u64 = 1536;
-
-fn upload_mem() -> Arc<tokio::sync::Semaphore> {
-    static S: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
-    S.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(UPLOAD_MEM_MIB as usize))).clone()
-}
 /// more unknown local items than this in one refresh holds uploads (see reconcile)
 const UNKNOWN_BRAKE: usize = 25;
 /// more items deleted locally while the app was closed than this: don't delete them on Drime
@@ -182,6 +177,16 @@ pub struct Index {
     pub changes: u64,
 }
 
+/// When to try again what couldn't be applied here `n` times in a row: 1, 2, 4 ... 30 minutes.
+fn retry_after(n: u32) -> Duration {
+    Duration::from_secs(60 << n.min(5)).min(FULL_EVERY)
+}
+
+/// A folder with something in it.
+fn holds_items(p: &Path) -> bool {
+    std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some())
+}
+
 fn key(p: &Path) -> String {
     p.to_string_lossy().to_lowercase()
 }
@@ -245,6 +250,18 @@ pub struct Engine {
     pub config: parking_lot::RwLock<crate::config::Config>,
     pub bus: Bus,
     pub paused: AtomicBool,
+    stopping: AtomicBool,
+    /// large files uploading in their own tasks, next to the rounds and refreshes (path keys)
+    uploading: Mutex<HashSet<String>>,
+    /// a refresh left one of those alone / Drime has to be listed again because of that
+    skipped: AtomicBool,
+    relist: AtomicBool,
+    /// something couldn't be applied here (a file open in a program, for example), and how often in a
+    /// row that happened / when to list again because of it: the change feed won't report it again
+    unapplied: AtomicBool,
+    retry: Mutex<(u32, Option<Instant>)>,
+    /// the first listing after the start while it is held (hold_if_vanished): files can still be opened
+    held_listing: Mutex<Option<Index>>,
     /// set once the first remote listing has been applied
     pub indexed: AtomicBool,
     /// (bytes stored on this PC, bytes synced in total, last successful refresh ms)
@@ -373,6 +390,13 @@ impl Engine {
         let e = Arc::new(Engine {
             root,
             paused: AtomicBool::new(config.paused),
+            stopping: AtomicBool::new(false),
+            uploading: Mutex::new(HashSet::new()),
+            skipped: AtomicBool::new(false),
+            relist: AtomicBool::new(false),
+            unapplied: AtomicBool::new(false),
+            retry: Mutex::new((0, None)),
+            held_listing: Mutex::new(None),
             config: parking_lot::RwLock::new(config),
             bus: Bus::default(),
             indexed: AtomicBool::new(false),
@@ -490,12 +514,45 @@ impl Engine {
 
     /// Local changes not uploaded yet: waiting for quiet, queued in the current batch or in flight.
     pub fn pending_count(&self) -> usize {
-        self.pending.lock().len() + self.batch_left.load(Ordering::Relaxed)
+        self.pending.lock().len() + self.batch_left.load(Ordering::Relaxed) + self.uploading.lock().len()
     }
 
     pub fn set_paused(&self, p: bool) {
         self.paused.store(p, Ordering::Relaxed);
         self.bus.set_status(if p { Status::Paused } else { Status::Syncing });
+    }
+
+    /// The session ends: uploads under way stop at their next piece (they start over next time).
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
+    }
+
+    fn gate(&self) -> crate::upload::Gate {
+        use crate::upload::Gate;
+        if self.stopping.load(Ordering::Relaxed) {
+            Gate::Stop
+        } else if self.paused.load(Ordering::Relaxed) {
+            Gate::Wait
+        } else {
+            Gate::Go
+        }
+    }
+
+    fn go_on(&self) -> Result<()> {
+        if self.gate() == crate::upload::Gate::Stop {
+            bail!("sync stopped");
+        }
+        Ok(())
+    }
+
+    /// Report how syncing goes. Work that was still running when the user paused ends later: that
+    /// must not take "paused" away.
+    fn report(&self, s: Status) {
+        self.bus.set_status(if self.paused.load(Ordering::Relaxed) { Status::Paused } else { s });
+        // paused in between
+        if self.paused.load(Ordering::Relaxed) {
+            self.bus.set_status(Status::Paused);
+        }
     }
 
     /// Clean-up candidates from the index (no network): files with the same name and size in
@@ -770,12 +827,17 @@ impl Engine {
             self.bus.set_status(Status::Paused);
             return Ok(());
         }
-        self.bus.set_status(Status::Syncing);
+        self.report(Status::Syncing);
         *self.listing_marks.lock() = (None, None);
         let r = self.refresh_inner().await;
         match &r {
             Ok(()) => {
                 self.indexed.store(true, Ordering::Relaxed);
+                self.held_listing.lock().take();
+                {
+                    let mut t = self.retry.lock();
+                    *t = if self.unapplied.swap(false, Ordering::Relaxed) { (t.0 + 1, Some(Instant::now() + retry_after(t.0))) } else { (0, None) };
+                }
                 let (drive_sn, vault_since) = std::mem::take(&mut *self.listing_marks.lock());
                 *self.marks.lock() = Some(ChangeMarks { drive_sn, vault_since, full_at: Instant::now() });
                 let root = self.root.clone();
@@ -792,12 +854,14 @@ impl Engine {
                 });
                 self.settle_top_folders();
                 // uploads taken into a running round are no longer in `pending`: count them too
-                self.bus.set_status(if self.pending_count() == 0 { Status::UpToDate } else { Status::Syncing });
+                self.report(if self.pending_count() == 0 { Status::UpToDate } else { Status::Syncing });
             }
             Err(e) => {
+                // the reason for this listing still stands
+                self.relist.store(true, Ordering::Relaxed);
                 let msg = format!("{e:#}");
                 let offline = msg.contains("error sending request") || msg.contains("dns") || msg.contains("connect");
-                self.bus.set_status(if offline { Status::Offline(msg) } else { Status::Error(msg) });
+                self.report(if offline { Status::Offline(msg) } else { Status::Error(msg) });
             }
         }
         r
@@ -826,7 +890,7 @@ impl Engine {
                     files, folders, vault_files, local_bytes: local, total_bytes: total, last_sync: now, account_used, account_total,
                 });
                 if matches!(self.bus.status(), Status::Offline(_) | Status::Error(_)) {
-                    self.bus.set_status(if self.pending_count() == 0 { Status::UpToDate } else { Status::Syncing });
+                    self.report(if self.pending_count() == 0 { Status::UpToDate } else { Status::Syncing });
                 }
                 Ok(())
             }
@@ -840,6 +904,10 @@ impl Engine {
 
     /// Did anything change on Drime since the last full listing? Moves the feed positions on if not.
     async fn remote_changed(&self) -> Result<bool> {
+        let due = self.retry.lock().1.is_some_and(|t| t <= Instant::now());
+        if self.relist.swap(false, Ordering::Relaxed) || due {
+            return Ok(true);
+        }
         let Some(mut m) = self.marks.lock().clone() else { return Ok(true) };
         if m.full_at.elapsed() > FULL_EVERY || !self.loss_holds.lock().is_empty() {
             return Ok(true);
@@ -1033,7 +1101,13 @@ impl Engine {
             r.iter().map(|(i, t)| (*i, *t >= fetch_start)).collect()
         };
         let mut fresh = fresh;
-        self.hold_if_vanished(&fresh, &recent)?;
+        if let Err(e) = self.hold_if_vanished(&fresh, &recent) {
+            if !self.indexed.load(Ordering::Relaxed) {
+                *self.held_listing.lock() = Some(fresh);
+            }
+            return Err(e);
+        }
+        self.unapplied.store(false, Ordering::Relaxed);
         // no refresh has worked since the start: compare with the last run (uploads made since then
         // may already be in the index)
         let first = {
@@ -1042,7 +1116,10 @@ impl Engine {
             // no refresh has worked in this run yet (the index may hold uploads made since the start)
             let never = !self.indexed.load(Ordering::Relaxed);
             let first = last.is_some() || old.nodes.is_empty() || never;
-            carry_recent(&old, &mut fresh, &recent);
+            if carry_recent(&old, &mut fresh, &recent) {
+                // which of the two is the newest is for a listing made after both to say
+                self.relist.store(true, Ordering::Relaxed);
+            }
             // keep the post-upload fingerprints (they tell a rename from an edit) across refreshes
             // the very first listing ever: nothing to compare with, nothing "just arrived"
             *self.arrived.lock() = if never && last.is_none() { HashSet::new() } else { arrived_in(&old, last.as_ref(), &fresh) };
@@ -1169,6 +1246,14 @@ impl Engine {
                         continue;
                     }
                 };
+                if !is_dir && self.uploading.lock().contains(&key(&abs)) {
+                    // its upload is under way and settles what this path is; whatever happened to it
+                    // on Drime is looked at in the listing after that
+                    present.extend(ph.as_ref().and_then(|p| Id::decode(&p.identity)));
+                    present.extend(self.index.lock().by_path.get(&key(&rel)).copied());
+                    self.skipped.store(true, Ordering::Relaxed);
+                    continue;
+                }
                 let Some(ph) = ph else {
                     // a local item that is not one of our placeholders
                     let known = self.index.lock().by_path.get(&key(&rel)).copied();
@@ -1293,6 +1378,7 @@ impl Engine {
                             let r = if is_dir { std::fs::remove_dir_all(&abs) } else { std::fs::remove_file(&abs) };
                             if let Err(e) = r {
                                 warn!("could not remove {}: {e}", abs.display());
+                                self.unapplied.store(true, Ordering::Relaxed);
                             }
                         } else {
                             warn!("{} was deleted on Drime but changed here; re-uploading it", rel.display());
@@ -1346,7 +1432,9 @@ impl Engine {
                             use std::os::windows::fs::MetadataExt;
                             de.metadata().map(|m| m.file_attributes() & (cf::ATTR_RECALL_ON_DATA_ACCESS | cf::ATTR_OFFLINE) != 0).unwrap_or(true)
                         };
-                        let changed = local_size != n.size || self.content_changed(dehydrated, id, &n);
+                        // (what we changed during the fetch is newer than the listing)
+                        let ours = recent.get(&id) == Some(&true);
+                        let changed = !ours && (local_size != n.size || self.content_changed(dehydrated, id, &n));
                         if changed {
                             // Windows also clears in-sync on a rename or attribute change: only a
                             // real local edit (fingerprint differs from the last sync) beats Drime
@@ -1364,7 +1452,10 @@ impl Engine {
                                     Ok(()) => {
                                         self.content_tags.lock().remove(&id);
                                     }
-                                    Err(e) => warn!("{e:#}"),
+                                    Err(e) => {
+                                        warn!("{e:#}");
+                                        self.unapplied.store(true, Ordering::Relaxed);
+                                    }
                                 }
                             } else {
                                 self.queue_local(abs.clone());
@@ -1464,6 +1555,7 @@ impl Engine {
             if let Some(p) = ta.parent() {
                 if !p.exists() {
                     self.no_placeholder.lock().insert(id);
+                    self.unapplied.store(true, Ordering::Relaxed);
                     continue; // parent arrives in step 3; next refresh moves it
                 }
             }
@@ -1471,6 +1563,7 @@ impl Engine {
             // edits included): the item stays where it is until that place is free
             if std::fs::symlink_metadata(&ta).is_ok() && key(&from) != key(&to) {
                 warn!("remote move {} -> {}: something is already at the target here; waiting", from.display(), to.display());
+                self.unapplied.store(true, Ordering::Relaxed);
                 self.no_placeholder.lock().insert(id);
                 continue;
             }
@@ -1485,6 +1578,7 @@ impl Engine {
                 }
                 Err(e) => {
                     warn!("rename {} -> {}: {e}", fa.display(), ta.display());
+                    self.unapplied.store(true, Ordering::Relaxed);
                     self.no_placeholder.lock().insert(id);
                 }
             }
@@ -1536,6 +1630,7 @@ impl Engine {
                         let conflict = conflict_name(&target);
                         warn!("name clash with a local item: keeping it as {}", conflict.display());
                         if std::fs::rename(&target, &conflict).is_err() {
+                            self.unapplied.store(true, Ordering::Relaxed);
                             continue;
                         }
                     } else {
@@ -1560,6 +1655,7 @@ impl Engine {
                     let id = Id::decode(&p.identity);
                     if let Err(e) = r {
                         warn!("placeholder {}\\{}: {e:#}", dir.display(), p.name);
+                        self.unapplied.store(true, Ordering::Relaxed);
                         self.no_placeholder.lock().extend(id);
                     } else if let Some(id) = id {
                         self.no_placeholder.lock().remove(&id);
@@ -1634,6 +1730,9 @@ impl Engine {
         let deadline = Instant::now() + Duration::from_secs(120);
         let node = loop {
             if let Some(n) = self.index.lock().nodes.get(&id).cloned() {
+                break n;
+            }
+            if let Some(n) = self.held_listing.lock().as_ref().and_then(|l| l.nodes.get(&id).cloned()) {
                 break n;
             }
             if self.indexed.load(Ordering::Relaxed) || Instant::now() > deadline {
@@ -1989,8 +2088,18 @@ impl Engine {
     pub fn on_delete(self: &Arc<Self>, d: cf::CallbackData) {
         let me = self.clone();
         self.rt.spawn(async move {
+            // Windows asks before it looks whether the folder is empty, and refuses the delete itself if
+            // it isn't: nothing may happen on Drime then
+            if holds_items(&d.path) {
+                info!("{} is not empty: Windows won't delete it, Drime keeps it too", d.path.display());
+                if let Err(e) = cf::ack_delete(&d.keys, true) {
+                    warn!("{e:#}");
+                }
+                return;
+            }
             let rel = me.rel_str(&d.path);
             let act = me.bus.start(Kind::Delete, &rel, Self::is_vault_path(Path::new(&rel)), 0);
+            let file = Id::decode(&d.identity).and_then(|id| me.index.lock().nodes.get(&id).filter(|n| !n.entry.is_folder()).map(|n| (id, n.clone())));
             let ok = match me.handle_delete(&d).await {
                 Ok(()) => {
                     me.bus.finish(act, None);
@@ -2005,7 +2114,37 @@ impl Engine {
             if let Err(e) = cf::ack_delete(&d.keys, ok) {
                 warn!("{e:#}");
             }
+            if let (true, Some((id, n))) = (ok, file) {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                me.delete_refused(&d.path, id, n).await;
+            }
         });
+    }
+
+    /// Windows can still refuse a delete after we agreed (a read-only file, a running program): the
+    /// file is here as before, so it comes back out of Drime's trash.
+    async fn delete_refused(&self, abs: &Path, id: Id, n: Node) {
+        let here = matches!(cf::placeholder_info(abs), Ok(Some(p)) if Id::decode(&p.identity) == Some(id));
+        if !here || self.index.lock().nodes.contains_key(&id) {
+            return;
+        }
+        info!("Windows didn't delete {}: restoring it on Drime", abs.display());
+        let r = match id.area {
+            Area::Vault => self.api.vault_restore(&[id.id]).await,
+            Area::Drive => self.api.trash_restore(&[id.id]).await,
+        };
+        match r {
+            Ok(()) => {
+                self.index.lock().insert(id, n);
+                self.note_local_change(&[id]);
+            }
+            Err(e) => {
+                warn!("could not restore {}: {e:#}", abs.display());
+                let message = format!("Windows didn't delete this file, but it is in Drime's trash and could not be restored: {e:#}");
+                self.bus.issue(crate::events::Issue { ts: crate::events::now_ms(), path: self.rel_str(abs), message });
+            }
+        }
+        self.relist.store(true, Ordering::Relaxed);
     }
 
     async fn handle_delete(&self, d: &cf::CallbackData) -> Result<()> {
@@ -2331,8 +2470,11 @@ impl Engine {
             let mut p = self.pending.lock();
             let now = Instant::now();
             let fails = self.failures.lock();
+            let uploading = self.uploading.lock();
             let r: Vec<PathBuf> = p
                 .iter()
+                // (changed again while it uploads: its turn comes after that)
+                .filter(|(k, _)| uploading.is_empty() || !uploading.contains(&key(k)))
                 .filter(|(k, t)| now.duration_since(**t) > Duration::from_secs(3) && fails.get(*k).map_or(true, |(_, nb)| *nb <= now))
                 .map(|(k, _)| k.clone())
                 .collect();
@@ -2348,7 +2490,7 @@ impl Engine {
         let mut ready = ready;
         self.batch_left.fetch_add(ready.len(), Ordering::Relaxed);
         if self.bus.status() == Status::UpToDate {
-            self.bus.set_status(Status::Syncing);
+            self.report(Status::Syncing);
         }
         ready.sort_by_key(|p| p.components().count());
         let _g = self.work.lock().await;
@@ -2366,38 +2508,15 @@ impl Engine {
             // small files first: waiting for big ones would hold up thousands of them
             level.sort_by_cached_key(|p| std::fs::symlink_metadata(p).map_or(0, |m| if m.is_dir() { 0 } else { m.len() }));
             stream::iter(level.into_iter().map(|p| async move {
-                match self.process_local(&p).await {
-                    Ok(()) => {
-                        self.failures.lock().remove(&p);
-                    }
-                    Err(e) => {
-                        warn!("{}: {e:#}", p.display());
-                        // passing states, not problems: retried quietly (no issue, no notification)
-                        let full = format!("{e:#}");
-                        let retry = [
-                            "in use", "not synced yet", "HTTP 503", "HTTP 429", "Too many files are being saved",
-                            // dropped connections: the upload simply runs again
-                            "error sending request", "connection closed", "operation timed out", "connection reset",
-                        ]
-                            .iter()
-                            .any(|m| full.contains(m));
-                        if retry {
-                            self.queue_local(p);
-                        } else {
-                            // back off 1, 2, 4 ... 60 min per path; report only the first failure
-                            let n = {
-                                let mut f = self.failures.lock();
-                                let n = f.get(&p).map_or(1, |(n, _)| n + 1);
-                                let wait = Duration::from_secs(60 * (1u64 << (n - 1).min(6)).min(60));
-                                f.insert(p.clone(), (n, Instant::now() + wait));
-                                n
-                            };
-                            if n == 1 {
-                                self.bus.issue(crate::events::Issue { ts: crate::events::now_ms(), path: self.rel_str(&p), message: format!("{e:#}") });
-                            }
-                            self.queue_local(p);
-                        }
-                    }
+                // paused or stopping: what hasn't begun waits for the next round
+                if self.gate() != crate::upload::Gate::Go {
+                    self.queue_local(p);
+                    self.batch_left.fetch_sub(1, Ordering::Relaxed);
+                    return;
+                }
+                match self.process_local(&p, None).await {
+                    Ok(true) => self.upload_beside(p),
+                    r => self.settle(p, r.map(|_| ())),
                 }
                 self.batch_left.fetch_sub(1, Ordering::Relaxed);
             }))
@@ -2405,34 +2524,125 @@ impl Engine {
             .collect::<Vec<()>>()
             .await;
         }
-        // round finished and nothing else waiting: up to date (not when paused, offline...)
+        self.round_over().await;
+    }
+
+    /// Nothing else waiting: up to date (not when paused, offline...)
+    async fn round_over(&self) {
         if self.pending_count() == 0 {
             let dirs: Vec<PathBuf> = self.touched_dirs.lock().drain().collect();
             self.reindex_folders(dirs).await;
             if self.bus.status() == Status::Syncing {
-                self.bus.set_status(Status::UpToDate);
+                self.report(Status::UpToDate);
             }
         }
     }
 
-    async fn process_local(self: &Arc<Self>, abs: &Path) -> Result<()> {
-        let Ok(meta) = std::fs::symlink_metadata(abs) else { return Ok(()) };
-        let Some(rel) = self.rel_of(abs) else { return Ok(()) };
-        let Some(area) = Self::area_of(&rel) else { return Ok(()) };
+    /// Upload a large file in its own task: small changes, refreshes, pausing and quitting don't wait
+    /// for it. It holds `work` while it looks at the local file and while it settles the result.
+    fn upload_beside(self: &Arc<Self>, p: PathBuf) {
+        /// also when the task panics or is dropped
+        struct Mark(Arc<Engine>, String);
+        impl Drop for Mark {
+            fn drop(&mut self) {
+                self.0.uploading.lock().remove(&self.1);
+                if self.0.skipped.swap(false, Ordering::Relaxed) {
+                    self.0.relist.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+        let k = key(&p);
+        if !self.uploading.lock().insert(k.clone()) {
+            self.queue_local(p);
+            return;
+        }
+        let me = self.clone();
+        let mark = Mark(self.clone(), k);
+        let g = self.clone();
+        let gate: Arc<dyn Fn() -> crate::upload::Gate + Send + Sync> = Arc::new(move || g.gate());
+        self.rt.spawn(crate::upload::GATE.scope(gate, async move {
+            let r = async {
+                let _turn = crate::upload::large_file().await?;
+                crate::upload::gate().await?;
+                let work = me.work.lock().await;
+                me.process_local(&p, Some(work)).await
+            }
+            .await;
+            if r.is_err() && std::fs::symlink_metadata(&p).is_err() {
+                // moved with its folder, for example: the next listing finds it where it is now
+                me.relist.store(true, Ordering::Relaxed);
+            }
+            me.settle(p, r.map(|_| ()));
+            drop(mark);
+            me.round_over().await;
+        }));
+    }
+
+    /// After `stop`: wait for the large uploads to end.
+    pub async fn uploads_ended(&self) {
+        for _ in 0..300 {
+            if self.uploading.lock().is_empty() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        warn!("uploads still running at the stop");
+    }
+
+    /// One local path is done: forget its failures, or try it again later.
+    fn settle(&self, p: PathBuf, r: Result<()>) {
+        let Err(e) = r else {
+            self.failures.lock().remove(&p);
+            return;
+        };
+        warn!("{}: {e:#}", p.display());
+        // passing states, not problems: retried quietly (no issue, no notification)
+        let full = format!("{e:#}");
+        let retry = [
+            "in use", "sync stopped", "not synced yet", "HTTP 503", "HTTP 429", "Too many files are being saved",
+            // dropped connections: the upload simply runs again
+            "error sending request", "connection closed", "operation timed out", "connection reset",
+        ]
+            .iter()
+            .any(|m| full.contains(m));
+        if retry {
+            self.queue_local(p);
+        } else {
+            // back off 1, 2, 4 ... 60 min per path; report only the first failure
+            let n = {
+                let mut f = self.failures.lock();
+                let n = f.get(&p).map_or(1, |(n, _)| n + 1);
+                let wait = Duration::from_secs(60 * (1u64 << (n - 1).min(6)).min(60));
+                f.insert(p.clone(), (n, Instant::now() + wait));
+                n
+            };
+            if n == 1 {
+                self.bus.issue(crate::events::Issue { ts: crate::events::now_ms(), path: self.rel_str(&p), message: format!("{e:#}") });
+            }
+            self.queue_local(p);
+        }
+    }
+
+    /// Handle one changed local path. `Ok(true)`: a large file, to be uploaded by `upload_beside`, which
+    /// passes the `work` lock it holds; it is free while the content is sent.
+    async fn process_local(self: &Arc<Self>, abs: &Path, work: Option<tokio::sync::MutexGuard<'_, ()>>) -> Result<bool> {
+        let Ok(meta) = std::fs::symlink_metadata(abs) else { return Ok(false) };
+        let Some(rel) = self.rel_of(abs) else { return Ok(false) };
+        let Some(area) = Self::area_of(&rel) else { return Ok(false) };
         if rel.components().count() < 2 {
-            return Ok(());
+            return Ok(false);
         }
         if area == Area::Vault && self.vault.is_none() {
-            return Ok(());
+            return Ok(false);
         }
         let name = rel.file_name().unwrap().to_string_lossy().to_string();
         if ignored(&name) {
-            return Ok(());
+            return Ok(false);
         }
         // something created locally at the place of a protected folder is never uploaded into it
         if self.drive_paths(abs, None).iter().any(|p| crate::config::protection(p) == Some(crate::config::Relation::Inside)) {
             debug!("{}: protected, not uploaded", rel.display());
-            return Ok(());
+            return Ok(false);
         }
         // what the settings exclude from syncing stays on this PC only (uploading it would make the
         // next refresh, which leaves it out, remove it here)
@@ -2441,7 +2651,7 @@ impl Engine {
                 self.bus.issue(crate::events::Issue { ts: crate::events::now_ms(), path: rel.to_string_lossy().to_string(), message: "This folder is excluded from syncing in Settings, so it stays on this PC only.".into() });
             }
             debug!("{}: excluded from syncing, not uploaded", rel.display());
-            return Ok(());
+            return Ok(false);
         }
         let attrs = cf::attributes(abs).unwrap_or(0);
         let ph = cf::placeholder_info(abs)?;
@@ -2471,25 +2681,25 @@ impl Engine {
                     if let Err(e) = cf::dehydrate(abs) {
                         info!("could not free up {} yet: {e:#}", rel.display());
                     }
-                    return Ok(());
+                    return Ok(false);
                 }
                 if attrs & cf::ATTR_PINNED != 0 && cf::is_dehydrated(abs) {
                     info!("keep on device: {}", rel.display());
                     self.bus.note(Kind::Pin, &rel.to_string_lossy(), area == Area::Vault);
                     let p = abs.to_path_buf();
                     tokio::task::spawn_blocking(move || cf::hydrate(&p)).await??;
-                    return Ok(());
+                    return Ok(false);
                 }
             }
             if ph.in_sync || meta.is_dir() {
-                return Ok(());
+                return Ok(false);
             }
             // Windows clears the in-sync flag on renames and attribute changes too. Only treat the
             // file as edited if its content can have changed: it has local data and its size or
             // last-write time differ from what was synced.
             if cf::is_dehydrated(abs) {
                 cf::set_in_sync(abs)?;
-                return Ok(());
+                return Ok(false);
             }
             if let Some(id) = Id::decode(&ph.identity) {
                 let node = self.index.lock().nodes.get(&id).cloned();
@@ -2500,7 +2710,7 @@ impl Engine {
                     if meta.len() == n.size && (Some(mtime) == n.synced_mtime || mtime == remote_mtime) && !self.repairs.lock().contains(&id) {
                         debug!("{}: metadata-only change, marking in sync", rel.display());
                         cf::set_in_sync(abs)?;
-                        return Ok(());
+                        return Ok(false);
                     }
                 }
             }
@@ -2508,7 +2718,7 @@ impl Engine {
         let parent = self.folder_id_for(&parent_rel)?;
         if meta.is_dir() {
             if ph.is_some() {
-                return Ok(());
+                return Ok(false);
             }
             info!("new folder: {}", rel.display());
             self.bus.note(Kind::NewFolder, &rel.to_string_lossy(), area == Area::Vault);
@@ -2526,26 +2736,18 @@ impl Engine {
             for c in std::fs::read_dir(abs)?.flatten() {
                 self.queue_local(c.path());
             }
-            return Ok(());
+            return Ok(false);
         }
         // file: new, or a placeholder whose content changed locally
+        let large = meta.len() > crate::api::SMALL_UPLOAD_MAX;
+        if large && work.is_none() {
+            return Ok(true);
+        }
         let before = file_stamp(abs);
-        let _mem = if meta.len() > BIG_UPLOAD {
-            let mib = meta.len().div_ceil(1024 * 1024).min(UPLOAD_MEM_MIB) as u32;
-            Some(upload_mem().acquire_many_owned(mib).await?)
-        } else {
-            None
-        };
-        let data = match std::fs::OpenOptions::new().read(true).share_mode(0x1 /* FILE_SHARE_READ */).open(abs) {
-            Ok(mut f) => {
-                use std::io::Read;
-                let mut v = Vec::with_capacity(meta.len() as usize);
-                f.read_to_end(&mut v)?;
-                Bytes::from(v)
-            }
-            Err(e) if e.raw_os_error() == Some(32) => bail!("file is in use, retrying later"),
-            Err(e) => return Err(e.into()),
-        };
+        // (a small Vault file is there twice for a moment: as it is and encrypted)
+        let _mem = if !large && meta.len() > BIG_UPLOAD { Some(crate::upload::memory(meta.len() * 2).await?) } else { None };
+        let src = crate::upload::FileSource::new(abs)?;
+        let data = if large { Data::File(src) } else { Data::Mem(Data::File(src).bytes().await?) };
         // a plain file where Drime already has one at this path: programs that save by truncating or
         // replacing the file turn our placeholder into a normal file. It is the next version of that
         // entry, not a new file (uploading it as new left duplicates on Drime).
@@ -2560,7 +2762,7 @@ impl Engine {
             cf::convert_to_placeholder(abs, &id.encode())?;
             let _ = cf::set_in_sync(abs);
             info!("adopted interrupted upload {}", rel.display());
-            return Ok(());
+            return Ok(false);
         }
         if known.is_some_and(|i| self.arrived.lock().contains(&i)) {
             // ...unless that entry came to this path from Drime just now (moved/created there) while
@@ -2569,31 +2771,60 @@ impl Engine {
             std::fs::rename(abs, &c)?;
             warn!("name clash with an item that just arrived on Drime: keeping the local one as {}", c.display());
             self.queue_local(c);
-            return Ok(());
+            return Ok(false);
         }
         info!("upload: {} ({} bytes)", rel.display(), data.len());
-        let act = self.bus.start(Kind::Upload, &rel.to_string_lossy(), area == Area::Vault, data.len() as u64);
+        let act = self.bus.start(Kind::Upload, &rel.to_string_lossy(), area == Area::Vault, data.len());
         // multipart parts report as they finish, so the popup's bar and speed move during big uploads
-        let total = data.len() as u64;
+        let total = data.len();
         let sent = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let me = self.clone();
         let progress: Arc<dyn Fn(u64) + Send + Sync> = Arc::new(move |n| {
             let done = sent.fetch_add(n, Ordering::Relaxed) + n;
             me.bus.progress(act, done.min(total));
         });
-        let r = crate::api::UPLOAD_PROGRESS
-            .scope(progress, self.upload_local(abs, rel.clone(), area, name, parent, data, ph, known, before))
+        let me = self.clone();
+        let gate: Arc<dyn Fn() -> crate::upload::Gate + Send + Sync> = Arc::new(move || me.gate());
+        let beside = work.is_some();
+        drop(work);
+        let r = crate::upload::GATE
+            .scope(gate, crate::api::UPLOAD_PROGRESS.scope(progress, self.upload_local(abs, rel.clone(), area, name, parent, data, ph, known, before, beside)))
             .await;
         self.bus.finish(act, r.as_ref().err().map(|e| format!("upload failed: {e:#}")));
-        r
+        r.map(|_| false)
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn upload_local(self: &Arc<Self>, abs: &Path, rel: PathBuf, area: Area, name: String, parent: Option<i64>, data: Bytes, ph: Option<cf::PlaceholderInfo>, known: Option<Id>, before: Option<(u64, u64)>) -> Result<()> {
+    async fn upload_local(self: &Arc<Self>, abs: &Path, rel: PathBuf, area: Area, name: String, parent: Option<i64>, data: Data, ph: Option<cf::PlaceholderInfo>, known: Option<Id>, before: Option<(u64, u64)>, beside: bool) -> Result<()> {
         let old = ph.as_ref().and_then(|p| Id::decode(&p.identity)).or(known);
-        let size = data.len() as u64;
-        let entry = match (area, &self.vault) {
-            (Area::Vault, Some(v)) => {
+        let size = data.len();
+        let entry = match (area, &self.vault, &data) {
+            (Area::Vault, Some(v), Data::File(src)) => {
+                let replaced = match old.filter(|o| o.area == Area::Vault) {
+                    Some(o) => match self.api.replace_vault_file(o.id, src, &v.keys).await {
+                        Ok((mut e, w)) => {
+                            e.id = o.id;
+                            Some((e, w))
+                        }
+                        Err(err) => {
+                            // a file that changed meanwhile starts over, not as a new file
+                            src.unchanged()?;
+                            warn!("vault replace in place failed ({err:#}); uploading as a new file");
+                            None
+                        }
+                    },
+                    None => None,
+                };
+                let (mut e, wrapped) = match replaced {
+                    Some(x) => x,
+                    None => self.api.upload_vault_file(v.id, v.workspace, parent, &v.keys.encrypt_name(&name)?, src, &v.keys).await?,
+                };
+                if e.wrapped_file_key.is_none() {
+                    e.wrapped_file_key = Some(wrapped);
+                }
+                e
+            }
+            (Area::Vault, Some(v), Data::Mem(data)) => {
                 let fkey = crypto::random_key();
                 let wrapped = v.keys.wrap_file_key(&fkey);
                 let (mut enc, header) = crypto::Encryptor::new(fkey);
@@ -2636,6 +2867,10 @@ impl Engine {
                         e
                     }
                     Err(err) => {
+                        if let Data::File(src) = &data {
+                            src.unchanged()?;
+                        }
+                        self.go_on()?;
                         warn!("replace in place failed ({err:#}); uploading as a new file");
                         self.api.upload(parent, &name, data).await?
                     }
@@ -2643,12 +2878,26 @@ impl Engine {
                 None => self.api.upload(parent, &name, data).await?,
             },
         };
+        // from here on the local side: not while a refresh is applied or a round runs
+        let _work = if beside { Some(self.work.lock().await) } else { None };
         let id = Id { area, id: entry.id };
+        // meanwhile a refresh may have found the folder deleted or replaced on Drime: what was sent
+        // into the old one is not where this file belongs
+        let still = self.folder_id_for(rel.parent().unwrap_or(Path::new("")));
+        if beside && !still.is_ok_and(|f| f == parent) {
+            info!("the folder of {} changed on Drime during the upload; uploading it again", rel.display());
+            if old.map(|o| o.id) != Some(entry.id) {
+                let _ = self.api.delete(&[entry.id], area == Area::Vault).await;
+            }
+            self.queue_local(abs.to_path_buf());
+            return Ok(());
+        }
         // only mark it in sync if the file is still exactly what we uploaded; otherwise the newer
         // change must upload next (marking it in sync would hide it)
-        if !abs.exists() && ph.is_none() {
+        if !abs.exists() && (ph.is_none() || beside) {
             // moved away or deleted while it was uploading: the upload is an orphan
             info!("{} went away during its upload; moving the upload to the Drime trash", rel.display());
+            self.relist.store(true, Ordering::Relaxed);
             if old.map(|o| o.id) != Some(entry.id) {
                 let _ = self.api.delete(&[entry.id], area == Area::Vault).await;
             }
@@ -2671,6 +2920,7 @@ impl Engine {
                 warn!("could not trash the previous version of {}: {e:#}", rel.display());
             }
             self.index.lock().nodes.remove(&old);
+            self.note_local_change(&[old]); // a listing under way may still have it
         }
         let mut idx = self.index.lock();
         idx.by_path.remove(&key(&rel));
@@ -2693,6 +2943,8 @@ impl Engine {
         }
         idx.insert(id, Node { entry, name, rel, size, synced_mtime });
         self.recent_uploads.lock().insert(id, Instant::now());
+        // a listing may have shown it before this: it is ours, not something that arrived
+        self.arrived.lock().remove(&id);
         drop(idx);
         // copied-in files may not have inherited it from the folder
         let _ = cf::set_not_content_indexed(abs);
@@ -2870,8 +3122,10 @@ fn read_placeholders(roots: Vec<PathBuf>) -> HashMap<PathBuf, cf::PlaceholderInf
 }
 
 /// Bring a freshly fetched index up to date with what this app changed on Drime while it was being
-/// fetched (`recent`: true = changed after the fetch began): keep our new items, drop our deletions.
-fn carry_recent(old: &Index, fresh: &mut Index, recent: &HashMap<Id, bool>) {
+/// fetched (`recent`: true = changed after the fetch began): keep our new items and new versions, drop
+/// our deletions. True if the listing had another version of a file than we have.
+fn carry_recent(old: &Index, fresh: &mut Index, recent: &HashMap<Id, bool>) -> bool {
+    let mut differs = false;
     for id in recent.iter().filter(|(_, during)| **during).map(|(i, _)| *i) {
         match (old.nodes.get(&id), fresh.nodes.contains_key(&id)) {
             (Some(n), false) => fresh.insert(id, n.clone()),
@@ -2882,9 +3136,21 @@ fn carry_recent(old: &Index, fresh: &mut Index, recent: &HashMap<Id, bool>) {
                     }
                 }
             }
+            // a file we replaced: the listing may still have the version before (where it is, is
+            // settled by `reconcile`)
+            (Some(o), true) if !o.entry.is_folder() => {
+                if let Some(n) = fresh.nodes.get_mut(&id) {
+                    if n.size != o.size || n.entry.content_tag() != o.entry.content_tag() {
+                        differs = true;
+                        n.size = o.size;
+                        n.entry = Entry { name: n.entry.name.clone(), parent_id: n.entry.parent_id, ..o.entry.clone() };
+                    }
+                }
+            }
             _ => {}
         }
     }
+    differs
 }
 
 /// Deletes of the last minute, what is held, and what the user allowed.
@@ -3202,6 +3468,12 @@ mod tests {
     }
 
     #[test]
+    fn retries_get_rarer() {
+        let m: Vec<u64> = (0..7).map(|n| retry_after(n).as_secs() / 60).collect();
+        assert_eq!(m, [1, 2, 4, 8, 16, 30, 30]);
+    }
+
+    #[test]
     fn big_deletes_are_held_until_allowed() {
         let t = Instant::now();
         let s = |n: u64| t + Duration::from_secs(n);
@@ -3329,6 +3601,29 @@ mod tests {
         assert_eq!(ids, vec![1, 2]);
         assert!(fresh.by_path.contains_key(&key(Path::new("Vault\\new"))));
         assert!(!fresh.by_path.contains_key(&key(Path::new("Vault\\deleted"))));
+    }
+
+    #[test]
+    fn a_new_version_uploaded_during_a_fetch_survives_it() {
+        let id = |i| Id { area: Area::Drive, id: i };
+        let file = |i, p: &str, size, tag: &str| {
+            let mut n = node(i, p);
+            n.size = size;
+            n.entry.file_name = Some(tag.into());
+            n
+        };
+        let (mut old, mut fresh) = (Index::default(), Index::default());
+        // 1 replaced during the fetch, 2 replaced by the same size, 3 changed on Drime
+        for (i, size, tag) in [(1, 5, "new"), (2, 7, "new"), (3, 7, "old")] {
+            old.insert(id(i), file(i, &format!("Drive\\{i}"), size, tag));
+        }
+        for (i, size, tag) in [(1, 9, "old"), (2, 7, "old"), (3, 8, "new")] {
+            fresh.insert(id(i), file(i, &format!("Drive\\{i}"), size, tag));
+        }
+        assert!(carry_recent(&old, &mut fresh, &HashMap::from([(id(1), true), (id(2), true), (id(3), false)])));
+        let got = |i| (fresh.nodes[&id(i)].size, fresh.nodes[&id(i)].entry.content_tag().unwrap());
+        assert_eq!([got(1), got(2), got(3)], [(5, "new"), (7, "new"), (8, "new")]);
+        assert!(!carry_recent(&old, &mut fresh, &HashMap::from([(id(1), true)])));
     }
 
     #[test]

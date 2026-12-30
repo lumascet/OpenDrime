@@ -70,7 +70,14 @@ def recycle(p):
 
 
 assert subprocess.run(['tasklist'], capture_output=True, text=True).stdout.count('OpenDrime.exe') == 0
-before = cli('ls', 'backups')
+def backups():
+    """What is in the real backups folder and in proxmox: names, types and ids. Not the sizes: the backup
+    server may be writing to it meanwhile."""
+    return [[l.split('\t')[i] for i in (0, 1, 3)] for p in ('backups', 'backups/proxmox') for l in cli('ls', p).splitlines() if l.count('\t') == 3]
+
+
+before = backups()
+assert before
 try:
     # build the stand-in on Drime, then start the app with the protection on
     cli('mkdir', '_drime-od-guard'); cli('mkdir', '_drime-od-guard/inner'); cli('mkdir', '_drime-od-guard/inner/secret')
@@ -145,5 +152,5 @@ finally:
     print('settings restored', json.load(open(CFG, encoding='utf-8'))['protected'])
     print('-- cleanup'); o = cli('rm', '_drime-od-guard'); print('  ', o.strip()[-80:] or 'stand-in moved to the trash')
     shutil.rmtree(os.path.join(os.environ['TEMP'], 'od-moved-out'), ignore_errors=True)
-check('real backups listing unchanged', before == cli('ls', 'backups'), repr(before.strip()[-60:]))
+check('real backups listing unchanged', before == backups(), before)
 print('FAILED' if fails else 'ALL OK', fails)

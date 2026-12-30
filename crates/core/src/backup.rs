@@ -12,6 +12,7 @@
 
 use crate::{api::Client, auth, config::{BackupJob, Config}};
 use anyhow::{anyhow, bail, Context, Result};
+use crate::upload::{Data, FileSource};
 use bytes::Bytes;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -23,8 +24,6 @@ use tokio::sync::Notify;
 use tracing::{info, warn};
 
 const PARALLEL: usize = 8;
-/// files bigger than this are mapped instead of read into memory
-const MAP_ABOVE: u64 = 64 * 1024 * 1024;
 const ATTR_HIDDEN_SYSTEM: u32 = 0x2 | 0x4;
 const ATTR_REPARSE: u32 = 0x400;
 const ATTR_OFFLINE: u32 = 0x1000;
@@ -287,14 +286,12 @@ fn scan(root: &Path, exclusions: &[String]) -> (Vec<LocalFile>, u64, u64) {
     (files, folders, online_only)
 }
 
-fn read_file(p: &Path, size: u64) -> Result<Bytes> {
-    if size > MAP_ABOVE {
-        let f = std::fs::File::open(p)?;
-        // SAFETY: read-only map; Windows refuses to truncate a file while it is mapped
-        let map = unsafe { memmap2::Mmap::map(&f)? };
-        return Ok(Bytes::from_owner(map));
+/// Small files as a whole, larger ones piece by piece while they upload.
+fn read_file(p: &Path, size: u64) -> Result<Data> {
+    if size > crate::api::SMALL_UPLOAD_MAX {
+        return Ok(Data::File(FileSource::new_shared(p)?));
     }
-    Ok(Bytes::from(std::fs::read(p)?))
+    Ok(Data::Mem(Bytes::from(std::fs::read(p)?)))
 }
 
 fn set_status(path: &Path, f: impl FnOnce(&mut Status)) {
@@ -383,7 +380,7 @@ impl Dest {
     }
 
     /// Upload a new file, or a new version of `old`. Returns the entry id.
-    async fn upload(&self, api: &Client, folder: i64, rel: &str, data: Bytes, mtime_ms: i64, old: Option<i64>) -> Result<i64> {
+    async fn upload(&self, api: &Client, folder: i64, rel: &str, data: Data, mtime_ms: i64, old: Option<i64>) -> Result<i64> {
         let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
         match self {
             Dest::Device { device, backup } => {
@@ -401,6 +398,22 @@ impl Dest {
                 Ok(new)
             }
             Dest::Vault(v) => {
+                let data = match data {
+                    Data::Mem(b) => b,
+                    Data::File(src) => {
+                        if let Some(id) = old {
+                            match api.replace_vault_file(id, &src, &v.keys).await {
+                                Ok(_) => return Ok(id),
+                                Err(e) => warn!("backup: replacing {rel} in the Vault failed ({e:#}); uploading it again"),
+                            }
+                        }
+                        let new = api.upload_vault_file(v.id, v.workspace, Some(folder), &v.keys.encrypt_name(&name)?, &src, &v.keys).await?.0.id;
+                        if let Some(id) = old.filter(|o| *o != new) {
+                            let _ = api.delete(&[id], true).await;
+                        }
+                        return Ok(new);
+                    }
+                };
                 let v2 = v.clone();
                 let (out, wrapped) = tokio::task::spawn_blocking(move || vault_encrypt(&v2, &data)).await?;
                 if let Some(id) = old {

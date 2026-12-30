@@ -2,11 +2,12 @@
 // Loaded as a classic script before the page's module scripts (see build_demo.py).
 // Query parameters:
 //   scene=syncing     popup shows uploads in flight with speeds (default: everything up to date)
+//   lang=de           the German texts (default: English)
 //   tab=transfers|issues   popup opens that tab
 //   at=<element id>&off=<px>   settings: scroll that element to the top of the page (minus off)
 //   (settings.html already honours ?s=<section> itself)
 (function () {
-  try { localStorage.setItem('od-lang', 'en'); localStorage.setItem('od.speedOpen2', '0'); } catch (e) { /* ignore */ }
+  try { localStorage.setItem('od-lang', new URLSearchParams(location.search).get('lang') || 'en'); localStorage.setItem('od.speedOpen2', '0'); } catch (e) { /* ignore */ }
   const Q = new URLSearchParams(location.search);
   const scene = Q.get('scene') || 'idle';
   const now = Date.now();

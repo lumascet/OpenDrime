@@ -183,27 +183,60 @@ fn show_popup_at(app: &AppHandle, anchor: Option<(f64, f64, f64, f64)>) {
         .or_else(|| w.primary_monitor().ok().flatten())
         .or_else(|| monitors.first().cloned());
     let scale = mon.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
-    let (pw, ph) = (POPUP_W * scale, POPUP_H * scale);
-    let (mx, my, mw, mh) = mon
+    let work = mon
         .as_ref()
         .map(|m| {
             let a = m.work_area();
             (a.position.x as f64, a.position.y as f64, a.size.width as f64, a.size.height as f64)
         })
         .unwrap_or((0.0, 0.0, 1920.0, 1040.0));
-    let (x, y) = match anchor {
-        Some((ax, ay, aw, _ah)) if mon.as_ref().is_some_and(|m| contains(m, ax + aw / 2.0, ay)) => {
-            let x = (ax + aw / 2.0 - pw / 2.0).clamp(mx + 4.0, (mx + mw - pw - 4.0).max(mx + 4.0));
-            let y = if ay > my + mh / 2.0 { (my + mh - ph).max(my) } else { my + 4.0 };
-            (x, y)
-        }
-        // no usable anchor: bottom-right corner of the work area, above the taskbar
-        _ => ((mx + mw - pw - 8.0).max(mx), (my + mh - ph - 8.0).max(my)),
-    };
+    let anchor = anchor.filter(|(ax, ay, aw, _)| mon.as_ref().is_some_and(|m| contains(m, ax + aw / 2.0, *ay)));
+    let (x, y, pw, ph) = popup_rect(work, scale, anchor);
+    let pos = PhysicalPosition::new(x.round() as i32, y.round() as i32);
+    // move first: on a monitor with another scaling Windows resizes the window as it arrives, so a
+    // size set before that would be scaled twice
+    let _ = w.set_position(pos);
     let _ = w.set_size(tauri::PhysicalSize::new(pw.round() as u32, ph.round() as u32));
-    let _ = w.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    let _ = w.set_position(pos);
     let _ = w.show();
     let _ = w.set_focus();
+}
+
+/// Where the popup goes (x, y, width, height in physical pixels): at the tray icon, else in the
+/// bottom-right corner, and never larger than the work area (small or strongly scaled screens).
+fn popup_rect(work: (f64, f64, f64, f64), scale: f64, anchor: Option<(f64, f64, f64, f64)>) -> (f64, f64, f64, f64) {
+    let (mx, my, mw, mh) = work;
+    let (pw, ph) = ((POPUP_W * scale).min(mw), (POPUP_H * scale).min(mh));
+    let (x, y) = match anchor {
+        Some((ax, ay, aw, _)) => {
+            let x = (ax + aw / 2.0 - pw / 2.0).clamp(mx + 4.0, (mx + mw - pw - 4.0).max(mx + 4.0));
+            (x, if ay > my + mh / 2.0 { my + mh - ph } else { my + 4.0 })
+        }
+        None => (mx + mw - pw - 8.0, my + mh - ph - 8.0),
+    };
+    (x.min(mx + mw - pw).max(mx), y.min(my + mh - ph).max(my), pw, ph)
+}
+
+#[cfg(test)]
+mod popup_tests {
+    use super::*;
+
+    #[test]
+    fn popup_stays_on_the_screen() {
+        // work areas (taskbar at the bottom, the top or the left) in physical pixels, each at its scaling
+        for (work, scale) in [
+            ((0.0, 0.0, 1366.0, 728.0), 1.25), ((0.0, 0.0, 1280.0, 672.0), 1.5), ((0.0, 0.0, 1920.0, 1032.0), 1.75),
+            ((-2560.0, 0.0, 2560.0, 1392.0), 1.0), ((2560.0, 48.0, 3840.0, 2112.0), 2.0), ((72.0, 0.0, 1208.0, 720.0), 1.0), ((0.0, 0.0, 600.0, 400.0), 2.0),
+        ] {
+            let (mx, my, mw, mh) = work;
+            for a in [None, Some((mx + mw - 30.0, my + mh + 8.0, 24.0, 24.0)), Some((mx + 5.0, my, 24.0, 24.0))] {
+                let (x, y, w, h) = popup_rect(work, scale, a);
+                assert!(x >= mx && y >= my && x + w <= mx + mw && y + h <= my + mh, "{work:?} {scale} {a:?}: {:?}", (x, y, w, h));
+                assert!(w <= POPUP_W * scale && h <= POPUP_H * scale);
+            }
+        }
+        assert_eq!(popup_rect((0.0, 0.0, 2560.0, 1392.0), 1.0, None), (2152.0, 724.0, 400.0, 660.0));
+    }
 }
 
 fn toggle_popup(app: &AppHandle, anchor: Option<(f64, f64, f64, f64)>) {
@@ -418,9 +451,11 @@ async fn set_paused(app: AppHandle, st: State<'_, AppState>, paused: bool) -> Re
     cfg.paused = paused;
     cfg.save().map_err(ae)?;
     if let Some(s) = st.session.lock().await.as_ref() {
-        s.engine.set_paused(paused);
-        if !paused {
-            s.refresh_now.notify_one();
+        for x in std::iter::once(s).chain(s.workspaces.iter()) {
+            x.engine.set_paused(paused);
+            if !paused {
+                x.refresh_now.notify_one();
+            }
         }
     }
     set_tray(&app, &if paused { Status::Paused } else { Status::Syncing });
@@ -669,7 +704,6 @@ async fn versions(rel: String) -> Res<Value> {
 async fn version_save(rel: String, version: i64, label: String) -> Res<String> {
     let (_, _, p) = entry_for(&rel)?;
     let c = runner::client(120).map_err(ae)?;
-    let data = c.version_download(version).await.map_err(ae)?;
     let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     let safe: String = label.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == ' ' { c } else { '-' }).collect();
@@ -680,7 +714,18 @@ async fn version_save(rel: String, version: i64, label: String) -> Res<String> {
         }
         target = p.with_file_name(format!("{stem} (version {safe} {i}){ext}"));
     }
-    std::fs::write(&target, &data).map_err(e2s)?;
+    // under a name that is never synced until it is complete
+    let part = target.with_file_name(format!("{}.partial", target.file_name().unwrap().to_string_lossy()));
+    let r = async {
+        c.version_download(version, &mut std::fs::File::create(&part)?).await?;
+        std::fs::rename(&part, &target)?;
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(e) = r {
+        let _ = std::fs::remove_file(&part);
+        return Err(ae(e));
+    }
     Ok(target.file_name().unwrap().to_string_lossy().to_string())
 }
 
@@ -1134,8 +1179,8 @@ fn tr(en: &str) -> String {
     }
     match en {
         "Open OpenDrime folder" => "OpenDrime-Ordner öffnen",
-        "Pause syncing" => "Synchronisierung pausieren",
-        "Resume syncing" => "Synchronisierung fortsetzen",
+        "Pause syncing" => "Sync pausieren",
+        "Resume syncing" => "Sync fortsetzen",
         "Settings…" => "Einstellungen …",
         "Quit OpenDrime" => "OpenDrime beenden",
         "Copy Drime link" => "Drime-Link kopieren",

@@ -180,6 +180,8 @@ enum RemoteOp {
     Restore { id: i64 },
     /// Vault: list everything below a decrypted path, recursively: `path<TAB>type<TAB>plain size<TAB>id`
     Vls { path: String },
+    /// Upload a file into a Vault folder (its entry id, see vls), like the app does; tests only
+    Vput { local: String, folder: i64 },
     /// Vault: download + decrypt a file to a local path
     Vget { path: String, local: PathBuf },
     /// Vault: compare one-request uploads with the multipart flow in Vault/_drime-od-tests
@@ -785,7 +787,7 @@ async fn remote(op: RemoteOp) -> Result<()> {
         RemoteOp::Put { local, path } => {
             let (parent, name) = split(&path);
             let p = c.resolve(&parent).await?.map(|e| e.id);
-            let e = c.upload(p, &name, bytes::Bytes::from(std::fs::read(&local)?)).await?;
+            let e = c.upload(p, &name, drime_od::upload::FileSource::new(std::path::Path::new(&local))?).await?;
             println!("{}", e.id);
         }
         RemoteOp::Get { path, local } => {
@@ -811,6 +813,14 @@ async fn remote(op: RemoteOp) -> Result<()> {
                 let size = if e.is_folder() { 0 } else { crypto::decrypted_size(e.file_size) };
                 println!("{p}\t{}\t{size}\t{}", if e.is_folder() { "folder" } else { "file" }, e.id);
             }
+        }
+        RemoteOp::Vput { local, folder } => {
+            let mut v = drime_od::runner::load_vault().ok_or_else(|| anyhow!("the Vault is locked"))?;
+            v.workspace = c.vaults().await?.into_iter().find(|x| x.id == v.id).and_then(|x| x.workspace_id);
+            let p = std::path::Path::new(&local);
+            let name = p.file_name().and_then(|n| n.to_str()).filter(|n| n.starts_with("_drime-od-")).ok_or_else(|| anyhow!("only for test files (_drime-od-*)"))?;
+            let (e, _) = c.upload_vault_file(v.id, v.workspace, Some(folder), &v.keys.encrypt_name(name)?, &drime_od::upload::FileSource::new(p)?, &v.keys).await?;
+            println!("{}", e.id);
         }
         RemoteOp::Vget { path, local } => {
             let (v, idx) = vault_tree(&c).await?;
@@ -939,7 +949,7 @@ async fn remote(op: RemoteOp) -> Result<()> {
                 bail!("refusing to touch protected path {path}");
             }
             let e = c.resolve(&path).await?.ok_or_else(|| anyhow!("root is not a file"))?;
-            c.replace_content(e.id, &e.name, std::fs::read(&local)?.into()).await?;
+            c.replace_content(e.id, &e.name, drime_od::upload::FileSource::new(std::path::Path::new(&local))?).await?;
         }
         RemoteOp::Restore { id } => c.trash_restore(&[id]).await?,
         RemoteOp::Search { query } => {

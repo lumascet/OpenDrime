@@ -50,6 +50,7 @@ impl Session {
     pub async fn stop(mut self) {
         let mut all = std::mem::take(&mut self.workspaces);
         all.push(self);
+        all.iter().for_each(|s| s.engine.stop());
         for mut s in all {
             if let Some(tx) = s.stop.take() {
                 let _ = tx.send(());
@@ -239,6 +240,7 @@ fn start_root(root: PathBuf, api: api::Client, vault: Option<engine::VaultCtx>, 
                         h.abort();
                         let _ = h.await;
                     }
+                    e.uploads_ended().await;
                     info!("sync stopped");
                     break;
                 }
